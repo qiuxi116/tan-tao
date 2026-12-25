@@ -480,18 +480,18 @@ jobs:
                   }
               }
 
-              private static void vertex(VertexConsumer vc, PoseStack.Pose p, float radius, float phi, float theta, float u, float v) {
-                  float nx = (float) (Math.cos(phi) * Math.cos(theta));
-                  float ny = (float) Math.sin(phi);
-                  float nz = (float) (Math.cos(phi) * Math.sin(theta));
-                  vc.addVertex(p, nx * radius, ny * radius, nz * radius)
-                      .setColor(1.0F, 1.0F, 1.0F, 1.0F)
-                      .setUv(u, v)
-                      .setOverlay(OverlayTexture.NO_OVERLAY)
-                      .setLight(FULL_BRIGHT)
-                      .setNormal(p, nx, ny, nz);
-              }
- }
+private static void vertex(VertexConsumer vc, PoseStack.Pose p, float radius, float phi, float theta, float u, float v) {
+            float nx = (float) (Math.cos(phi) * Math.cos(theta));
+            float ny = (float) Math.sin(phi);
+            float nz = (float) (Math.cos(phi) * Math.sin(theta));
+            vc.addVertex(p, nx * radius, ny * radius, nz * radius)
+                .setColor(1.0F, 1.0F, 1.0F, 1.0F)
+                .setUv(u, v)
+                .setOverlay(OverlayTexture.NO_OVERLAY)
+                .setLight(FULL_BRIGHT)
+                .setNormal(p, nx, ny, nz);
+          }
+          }
           EOF
 
           cat > src/main/java/com/example/puredevour/client/KeyBindings.java << 'EOF'
