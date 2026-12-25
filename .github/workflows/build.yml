@@ -54,7 +54,7 @@ jobs:
               id 'net.neoforged.moddev' version '2.0.78'
           }
 
-          version = '1.1.2'
+          version = '1.1.3'
           group = 'com.example.puredevour'
           base { archivesName = 'puredevour' }
 
@@ -84,7 +84,7 @@ jobs:
           @Mod(PureDevourMod.MODID)
           public class PureDevourMod {
               public static final String MODID = "puredevour";
-              public static final String VERSION = "1.1.2";
+              public static final String VERSION = "1.1.3";
 
               public PureDevourMod() {
                   System.out.println("[PureDevour] 模组已加载，版本 " + VERSION);
@@ -107,10 +107,6 @@ jobs:
           import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
           import net.minecraft.world.entity.boss.wither.WitherBoss;
           import net.minecraft.world.entity.player.Player;
-          import net.minecraft.world.level.ClipContext;
-          import net.minecraft.world.phys.AABB;
-          import net.minecraft.world.phys.BlockHitResult;
-          import net.minecraft.world.phys.HitResult;
           import net.minecraft.world.phys.Vec3;
           import net.neoforged.bus.api.SubscribeEvent;
           import net.neoforged.fml.common.EventBusSubscriber;
@@ -126,12 +122,15 @@ jobs:
           @EventBusSubscriber(modid = PureDevourMod.MODID)
           public class DevourManager {
 
+              // 时间轴（刻）：0~14 黑洞长大 -> 14 吞噬 -> 客户端 16 起缩小 -> 36 消失
               public static final int GROW_TICKS = 14;
               public static final int DEVOUR_TICK = 14;
               public static final int TOTAL_TICKS = 36;
 
+              // 自动索敌半径：6 格内离玩家最近的生物
+              public static final double SEARCH_RADIUS = 6.0D;
+
               private static final Map<UUID, ActiveDevour> ACTIVE = new HashMap<>();
-              private static final Map<UUID, Long> COOLDOWN = new HashMap<>();
 
               private static class ActiveDevour {
                   final UUID playerId;
@@ -146,17 +145,21 @@ jobs:
 
               public static void castDevour(ServerPlayer player) {
                   UUID pid = player.getUUID();
-                  if (isCooling(player) || ACTIVE.containsKey(pid)) return;
+                  // 一次只能吞噬一个生物：已有正在吞噬的目标时直接返回
+                  if (ACTIVE.containsKey(pid)) return;
 
-                  LivingEntity target = findTarget(player, 8.0D);
+                  // 6 格内自动锁定离玩家最近的生物，不再依赖准星
+                  LivingEntity target = findTarget(player, SEARCH_RADIUS);
                   if (target == null) return;
                   if (isBoss(target)) return;
 
+                  // 锁定：技能期间不能移动、不能攻击
                   freeze(target);
 
                   target.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 20, 4, false, true, true));
                   target.addEffect(new MobEffectInstance(MobEffects.BLINDNESS, 20, 0, false, true, true));
 
+                  // 黑洞从目标中心长出，要能完全包住整个碰撞箱：取碰撞箱外接球的半径，再留 6% 余量
                   double w = target.getBbWidth();
                   double h = target.getBbHeight();
                   float radius = (float) (0.5D * Math.sqrt(2.0D * w * w + h * h) * 1.06D);
@@ -165,11 +168,11 @@ jobs:
                   level.playSound(null, target.getX(), target.getY(), target.getZ(),
                       SoundEvents.EVOKER_PREPARE_ATTACK, SoundSource.PLAYERS, 1.0F, 1.0F);
 
+                  // 纯客户端渲染：只把位置和大小发给追这个目标的玩家，世界不生成任何实体
                   PacketDistributor.sendToPlayersTrackingEntity(target,
                       new DevourNetwork.BlackHoleFx(target.getX(), target.getY() + h * 0.5D, target.getZ(), radius));
 
                   ACTIVE.put(pid, new ActiveDevour(pid, target.getUUID()));
-                  setCooldown(player, 1800L);
               }
 
               private static void freeze(LivingEntity target) {
@@ -184,51 +187,26 @@ jobs:
                   return entity instanceof EnderDragon || entity instanceof WitherBoss;
               }
 
+              // 6 格内自动索敌：只找离玩家最近的生物
               private static LivingEntity findTarget(ServerPlayer player, double maxRange) {
-                  Vec3 start = player.getEyePosition();
-                  Vec3 look = player.getLookAngle();
-                  Vec3 end = start.add(look.scale(maxRange));
-
-                  BlockHitResult blockHit = player.level().clip(new ClipContext(
-                      start, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player
-                  ));
-                  double maxDist = blockHit.getType() != HitResult.Type.MISS
-                      ? blockHit.getLocation().distanceTo(start)
-                      : maxRange;
-
                   LivingEntity best = null;
-                  double bestDist = maxDist;
+                  double bestDist = Double.MAX_VALUE;
+                  double maxDistSq = maxRange * maxRange;
 
                   var list = player.level().getEntitiesOfClass(
                       LivingEntity.class,
                       player.getBoundingBox().inflate(maxRange),
-                      e -> !(e instanceof Player) && e.isAlive()
+                      e -> !(e instanceof Player) && e.isAlive() && !isBoss(e)
                   );
 
                   for (LivingEntity e : list) {
-                      AABB box = e.getBoundingBox().inflate(Math.max(0.2D, e.getBbWidth() * 0.25D));
-                      var hit = box.clip(start, end);
-                      if (hit.isPresent()) {
-                          double dist = hit.get().distanceTo(start);
-                          if (dist <= maxRange && dist <= maxDist && dist < bestDist) {
-                              bestDist = dist;
-                              best = e;
-                          }
-                      } else if (box.contains(start) && bestDist > 0.0D) {
-                          bestDist = 0.0D;
+                      double d = player.distanceToSqr(e);
+                      if (d <= maxDistSq && d < bestDist) {
+                          bestDist = d;
                           best = e;
                       }
                   }
                   return best;
-              }
-
-              private static boolean isCooling(ServerPlayer player) {
-                  Long until = COOLDOWN.get(player.getUUID());
-                  return until != null && System.currentTimeMillis() < until;
-              }
-
-              private static void setCooldown(ServerPlayer player, long ms) {
-                  COOLDOWN.put(player.getUUID(), System.currentTimeMillis() + ms);
               }
 
               @SubscribeEvent
@@ -269,6 +247,7 @@ jobs:
                           continue;
                       }
 
+                      // 黑洞已经涨到能完全包住目标，这一刻就是“吞噬”
                       restoreAfterDevour(player);
 
                       level.playSound(null, player.getX(), player.getY(), player.getZ(),
@@ -283,6 +262,8 @@ jobs:
               }
 
               private static void restoreAfterDevour(ServerPlayer player) {
+                  // 每次吞噬固定回复 6 点饥饿值（3 个鸡腿）
+                  // 饥饿值已满时这 6 点加不进去，所以把没加进饥饿值的部分等量转成饱和度
                   final int amount = 6;
                   var food = player.getFoodData();
 
@@ -394,6 +375,7 @@ jobs:
 
           public final class ClientBlackHoles {
 
+              // 与服务端同一套时间轴：0~14 长大，14~16 保持，16~36 缩小
               public static final int GROW_TICKS = 14;
               public static final int SHRINK_START = 16;
               public static final int TOTAL_TICKS = 36;
@@ -466,11 +448,10 @@ jobs:
           import net.neoforged.fml.common.EventBusSubscriber;
           import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 
-          import java.util.List;
-
-          @EventBusSubscriber(modid = PureDevourMod.MODID, value = Dist.CLIENT)
+          import java.util.List;@EventBusSubscriber(modid = PureDevourMod.MODID, value = Dist.CLIENT)
           public class BlackHoleRenderer {
 
+              // 用原版黑混凝土贴图当黑球贴图，不改任何资源文件
               private static final ResourceLocation TEX = ResourceLocation.withDefaultNamespace("textures/block/black_concrete.png");
               private static final int SEG_U = 24;
               private static final int SEG_V = 12;
@@ -503,9 +484,11 @@ jobs:
                       pose.pushPose();
                       pose.translate(hole.x - cam.x, hole.y - cam.y, hole.z - cam.z);
 
+                      // 第一层：纯黑球体
                       drawSphere(pose, buffers.getBuffer(solid), r);
                       buffers.endBatch(solid);
 
+                      // 第二层：同一位置同一大小再画一遍，用附魔光渲染类型，得到紫色光壳
                       drawSphere(pose, buffers.getBuffer(glint), r);
                       buffers.endBatch(glint);
 
@@ -610,9 +593,9 @@ jobs:
 
           [[mods]]
           modId="puredevour"
-          version="1.1.2"
+          version="1.1.3"
           displayName="Pure Devour"
-          description='''8格准星选中生物后，在其中心生成纯客户端渲染的黑洞并放大到完全包裹，随后吞噬并回复3个鸡腿（饱食度满时转为等量饱和度）；Boss免疫，技能期间目标无法移动与攻击。'''
+          description='''按技能键自动锁定 6 格内离玩家最近的生物，在其中心生成纯客户端渲染的黑洞并放大到完全包裹，随后吞噬并回复 3 个鸡腿（饱食度满时转为等量饱和度）；一次只能吞噬一个生物，技能无冷却；Boss 免疫，技能期间目标无法移动与攻击。'''
 
           [[dependencies.puredevour]]
           modId="neoforge"
@@ -640,14 +623,14 @@ jobs:
 
           cat > src/main/resources/assets/puredevour/lang/zh_cn.json << 'EOF'
           {
-            "key.puredevour.devour": "吞噬技能（尖牙）",
+            "key.puredevour.devour": "黑洞吞噬",
             "key.categories.puredevour": "纯吞噬模组"
           }
           EOF
 
           cat > src/main/resources/assets/puredevour/lang/en_us.json << 'EOF'
           {
-            "key.puredevour.devour": "Devour Skill (Fangs)",
+            "key.puredevour.devour": "Black Hole Devour",
             "key.categories.puredevour": "Pure Devour"
           }
           EOF
