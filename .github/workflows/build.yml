@@ -127,7 +127,6 @@ jobs:
           public class DevourManager {
 
               // 时间轴（刻）：0~14 黑洞长大 -> 14 吞噬 -> 客户端 16 起缩小 -> 36 消失
-              // 全程 36 刻 = 1.8 秒，不超过 2 秒
               public static final int GROW_TICKS = 14;
               public static final int DEVOUR_TICK = 14;
               public static final int TOTAL_TICKS = 36;
@@ -154,13 +153,11 @@ jobs:
                   if (target == null) return;
                   if (isBoss(target)) return;
 
-                  // 锁定：技能期间不能移动、不能攻击
                   freeze(target);
 
                   target.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 20, 4, false, true, true));
                   target.addEffect(new MobEffectInstance(MobEffects.BLINDNESS, 20, 0, false, true, true));
 
-                  // 黑洞从目标中心长出，要能完全包住整个碰撞箱：取碰撞箱外接球的半径，再留 6% 余量
                   double w = target.getBbWidth();
                   double h = target.getBbHeight();
                   float radius = (float) (0.5D * Math.sqrt(2.0D * w * w + h * h) * 1.06D);
@@ -169,7 +166,6 @@ jobs:
                   level.playSound(null, target.getX(), target.getY(), target.getZ(),
                       SoundEvents.EVOKER_PREPARE_ATTACK, SoundSource.PLAYERS, 1.0F, 1.0F);
 
-                  // 纯客户端渲染：只把位置和大小发给追这个目标的玩家，世界不生成任何实体
                   PacketDistributor.sendToPlayersTrackingEntity(target,
                       new DevourNetwork.BlackHoleFx(target.getX(), target.getY() + h * 0.5D, target.getZ(), radius));
 
@@ -274,11 +270,7 @@ jobs:
                           continue;
                       }
 
-                      // 黑洞已经涨到能完全包住目标，这一刻就是“吞噬”
-                      Vec3 pos = target.position().add(0.0D, target.getBbHeight() * 0.5D, 0.0D);
-
                       restoreAfterDevour(player);
-
 
                       level.playSound(null, player.getX(), player.getY(), player.getZ(),
                           SoundEvents.PLAYER_BURP, SoundSource.PLAYERS, 0.8F, 1.0F);
@@ -292,8 +284,6 @@ jobs:
               }
 
               private static void restoreAfterDevour(ServerPlayer player) {
-                  // 每次吞噬固定回复 6 点饥饿值（3 个鸡腿）
-                  // 饥饿值已满时这 6 点加不进去，所以把没加进饥饿值的部分等量转成饱和度
                   final int amount = 6;
                   var food = player.getFoodData();
 
@@ -324,6 +314,77 @@ jobs:
           }
           EOF
 
+          cat > src/main/java/com/example/puredevour/DevourNetwork.java << 'EOF'
+          package com.example.puredevour;
+
+          import net.minecraft.network.RegistryFriendlyByteBuf;
+          import net.minecraft.network.codec.ByteBufCodecs;
+          import net.minecraft.network.codec.StreamCodec;
+          import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+          import net.minecraft.resources.ResourceLocation;
+          import net.minecraft.server.level.ServerPlayer;
+          import net.neoforged.bus.api.SubscribeEvent;
+          import net.neoforged.fml.common.EventBusSubscriber;
+          import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+          import net.neoforged.neoforge.network.handling.IPayloadContext;
+          import net.neoforged.neoforge.network.registration.PayloadRegistrar;
+
+          @EventBusSubscriber(modid = PureDevourMod.MODID, bus = EventBusSubscriber.Bus.MOD)
+          public class DevourNetwork {
+
+              public record BlackHoleFx(double x, double y, double z, float radius) implements CustomPacketPayload {
+                  public static final CustomPacketPayload.Type<BlackHoleFx> TYPE =
+                      new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID, "black_hole_fx"));
+
+                  public static final StreamCodec<RegistryFriendlyByteBuf, BlackHoleFx> STREAM_CODEC = StreamCodec.composite(
+                      ByteBufCodecs.DOUBLE, BlackHoleFx::x,
+                      ByteBufCodecs.DOUBLE, BlackHoleFx::y,
+                      ByteBufCodecs.DOUBLE, BlackHoleFx::z,
+                      ByteBufCodecs.FLOAT, BlackHoleFx::radius,
+                      BlackHoleFx::new
+                  );
+
+                  @Override
+                  public CustomPacketPayload.Type<? extends CustomPacketPayload> type() {
+                      return TYPE;
+                  }
+              }
+
+              public record CastDevourPayload() implements CustomPacketPayload {
+                  public static final CustomPacketPayload.Type<CastDevourPayload> TYPE =
+                      new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID, "cast_devour"));
+
+                  public static final StreamCodec<RegistryFriendlyByteBuf, CastDevourPayload> STREAM_CODEC =
+                      StreamCodec.unit(new CastDevourPayload());
+
+                  @Override
+                  public CustomPacketPayload.Type<? extends CustomPacketPayload> type() {
+                      return TYPE;
+                  }
+              }
+
+              @SubscribeEvent
+              public static void register(RegisterPayloadHandlersEvent event) {
+                  PayloadRegistrar registrar = event.registrar("1");
+                  registrar.playToClient(BlackHoleFx.TYPE, BlackHoleFx.STREAM_CODEC, DevourNetwork::handleFx);
+                  registrar.playToServer(CastDevourPayload.TYPE, CastDevourPayload.STREAM_CODEC, DevourNetwork::handleCast);
+              }
+
+              private static void handleFx(BlackHoleFx payload, IPayloadContext context) {
+                  context.enqueueWork(() ->
+                      com.example.puredevour.client.ClientBlackHoles.add(payload.x(), payload.y(), payload.z(), payload.radius()));
+              }
+
+              private static void handleCast(CastDevourPayload payload, IPayloadContext context) {
+                  context.enqueueWork(() -> {
+                      if (context.player() instanceof ServerPlayer sp) {
+                          DevourManager.castDevour(sp);
+                      }
+                  });
+              }
+          }
+          EOF
+
           cat > src/main/java/com/example/puredevour/client/ClientBlackHoles.java << 'EOF'
           package com.example.puredevour.client;
 
@@ -334,7 +395,6 @@ jobs:
 
           public final class ClientBlackHoles {
 
-              // 与服务端同一套时间轴：0~14 长大，14~16 保持，16~36 缩小
               public static final int GROW_TICKS = 14;
               public static final int SHRINK_START = 16;
               public static final int TOTAL_TICKS = 36;
@@ -354,7 +414,6 @@ jobs:
                       this.startTick = startTick;
                   }
 
-                  // t 是自出现起经过的刻数（可带小数），返回这一刻的半径
                   public float radiusAt(float t) {
                       if (t < 0.0F || t >= TOTAL_TICKS) return 0.0F;
                       if (t <= GROW_TICKS) {
@@ -413,7 +472,6 @@ jobs:
           @EventBusSubscriber(modid = PureDevourMod.MODID, value = Dist.CLIENT)
           public class BlackHoleRenderer {
 
-              // 用原版黑混凝土贴图当黑球贴图，不改任何资源文件
               private static final ResourceLocation TEX = ResourceLocation.withDefaultNamespace("textures/block/black_concrete.png");
               private static final int SEG_U = 24;
               private static final int SEG_V = 12;
@@ -426,7 +484,7 @@ jobs:
                   Minecraft mc = Minecraft.getInstance();
                   if (mc.level == null) return;
 
-                  List<ClientBlackHoles.Hole> holes = ClientBlackHoles.all();
+                  List<ClientBlackHoles.Hole> holes= ClientBlackHoles.all();
                   if (holes.isEmpty()) return;
 
                   float partial = event.getPartialTick();
@@ -446,11 +504,9 @@ jobs:
                       pose.pushPose();
                       pose.translate(hole.x - cam.x, hole.y - cam.y, hole.z - cam.z);
 
-                      // 第一层：纯黑球体
                       drawSphere(pose, buffers.getBuffer(solid), r);
                       buffers.endBatch(solid);
 
-                      // 第二层：同一位置同一大小再画一遍，用附魔光渲染类型，得到紫色光壳
                       drawSphere(pose, buffers.getBuffer(glint), r);
                       buffers.endBatch(glint);
 
@@ -480,17 +536,17 @@ jobs:
                   }
               }
 
-private static void vertex(VertexConsumer vc, PoseStack.Pose p, float radius, float phi, float theta, float u, float v) {
-            float nx = (float) (Math.cos(phi) * Math.cos(theta));
-            float ny = (float) Math.sin(phi);
-            float nz = (float) (Math.cos(phi) * Math.sin(theta));
-            vc.addVertex(p, nx * radius, ny * radius, nz * radius)
-                .setColor(1.0F, 1.0F, 1.0F, 1.0F)
-                .setUv(u, v)
-                .setOverlay(OverlayTexture.NO_OVERLAY)
-                .setLight(FULL_BRIGHT)
-                .setNormal(p, nx, ny, nz);
-          }
+              private static void vertex(VertexConsumer vc, PoseStack.Pose p, float radius, float phi, float theta, float u, float v) {
+                  float nx = (float) (Math.cos(phi) * Math.cos(theta));
+                  float ny = (float) Math.sin(phi);
+                  float nz = (float) (Math.cos(phi) * Math.sin(theta));
+                  vc.addVertex(p, nx * radius, ny * radius, nz * radius)
+                      .setColor(1.0F, 1.0F, 1.0F, 1.0F)
+                      .setUv(u, v)
+                      .setOverlay(OverlayTexture.NO_OVERLAY)
+                      .setLight(FULL_BRIGHT)
+                      .setNormal(p, nx, ny, nz);
+              }
           }
           EOF
 
@@ -506,6 +562,7 @@ private static void vertex(VertexConsumer vc, PoseStack.Pose p, float radius, fl
           import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
           import org.lwjgl.glfw.GLFW;
 
+          @EventBusSubscriber(modid = PureDevourMod.MODID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
           public class KeyBindings {
               public static final KeyMapping DEVOUR = new KeyMapping(
                   "key.puredevour.devour",
@@ -514,12 +571,9 @@ private static void vertex(VertexConsumer vc, PoseStack.Pose p, float radius, fl
                   "key.categories.puredevour"
               );
 
-              @EventBusSubscriber(modid = PureDevourMod.MODID, value = Dist.CLIENT)
-              public static class Register {
-                  @SubscribeEvent
-                  public static void onRegister(RegisterKeyMappingsEvent event) {
-                      event.register(DEVOUR);
-                  }
+              @SubscribeEvent
+              public static void onRegister(RegisterKeyMappingsEvent event) {
+                  event.register(DEVOUR);
               }
           }
           EOF
@@ -527,16 +581,14 @@ private static void vertex(VertexConsumer vc, PoseStack.Pose p, float radius, fl
           cat > src/main/java/com/example/puredevour/client/ClientEvents.java << 'EOF'
           package com.example.puredevour.client;
 
-          import com.example.puredevour.DevourManager;
+          import com.example.puredevour.DevourNetwork;
           import com.example.puredevour.PureDevourMod;
           import net.minecraft.client.Minecraft;
-          import net.minecraft.server.level.ServerPlayer;
           import net.neoforged.api.distmarker.Dist;
           import net.neoforged.bus.api.SubscribeEvent;
           import net.neoforged.fml.common.EventBusSubscriber;
           import net.neoforged.neoforge.client.event.ClientTickEvent;
-
-          import java.util.UUID;
+          import net.neoforged.neoforge.network.PacketDistributor;
 
           @EventBusSubscriber(modid = PureDevourMod.MODID, value = Dist.CLIENT)
           public class ClientEvents {
@@ -544,74 +596,10 @@ private static void vertex(VertexConsumer vc, PoseStack.Pose p, float radius, fl
               public static void onClientTick(ClientTickEvent.Post event) {
                   Minecraft mc = Minecraft.getInstance();
                   if (mc.player == null || mc.screen != null) return;
-                  if (mc.getSingleplayerServer() == null) return;
 
                   while (KeyBindings.DEVOUR.consumeClick()) {
-                      runOnServer(mc, server -> {
-                          ServerPlayer sp = server.getPlayerList().getPlayer(mc.player.getUUID());
-                          if (sp != null) DevourManager.castDevour(sp);
-                      });
+                      PacketDistributor.sendToServer(new DevourNetwork.CastDevourPayload());
                   }
-              }
-
-              private static void runOnServer(Minecraft mc, java.util.function.Consumer<net.minecraft.server.MinecraftServer> action) {
-                  var server = mc.getSingleplayerServer();
-                  if (server == null || mc.player == null) return;
-                  UUID uuid = mc.player.getUUID();
-                  server.execute(() -> {
-                      if (server.getPlayerList().getPlayer(uuid) != null) {
-                          action.accept(server);
-                      }
-                  });
-              }
-          }
-          EOF
-
-          cat > src/main/java/com/example/puredevour/DevourNetwork.java << 'EOF'
-          package com.example.puredevour;
-
-          import net.minecraft.network.RegistryFriendlyByteBuf;
-          import net.minecraft.network.codec.ByteBufCodecs;
-          import net.minecraft.network.codec.StreamCodec;
-          import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-          import net.minecraft.resources.ResourceLocation;
-          import net.neoforged.bus.api.SubscribeEvent;
-          import net.neoforged.fml.common.EventBusSubscriber;
-          import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
-          import net.neoforged.neoforge.network.handling.IPayloadContext;
-          import net.neoforged.neoforge.network.registration.PayloadRegistrar;
-
-          @EventBusSubscriber(modid = PureDevourMod.MODID, bus = EventBusSubscriber.Bus.MOD)
-          public class DevourNetwork {
-
-              // 服务器发给客户端：在某点生成一个多大半径的黑洞（纯特效，没有实体）
-              public record BlackHoleFx(double x, double y, double z, float radius) implements CustomPacketPayload {
-                  public static final CustomPacketPayload.Type<BlackHoleFx> TYPE =
-                      new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID, "black_hole_fx"));
-
-                  public static final StreamCodec<RegistryFriendlyByteBuf, BlackHoleFx> STREAM_CODEC = StreamCodec.composite(
-                      ByteBufCodecs.DOUBLE, BlackHoleFx::x,
-                      ByteBufCodecs.DOUBLE, BlackHoleFx::y,
-                      ByteBufCodecs.DOUBLE, BlackHoleFx::z,
-                      ByteBufCodecs.FLOAT, BlackHoleFx::radius,
-                      BlackHoleFx::new
-                  );
-
-                  @Override
-                  public CustomPacketPayload.Type<? extends CustomPacketPayload> type() {
-                      return TYPE;
-                  }
-              }
-
-              @SubscribeEvent
-              public static void register(RegisterPayloadHandlersEvent event) {
-                  PayloadRegistrar registrar = event.registrar("1");
-                  registrar.playToClient(BlackHoleFx.TYPE, BlackHoleFx.STREAM_CODEC, DevourNetwork::handle);
-              }
-
-              private static void handle(BlackHoleFx payload, IPayloadContext context) {
-                  context.enqueueWork(() ->
-                      com.example.puredevour.client.ClientBlackHoles.add(payload.x(), payload.y(), payload.z(), payload.radius()));
               }
           }
           EOF
@@ -627,45 +615,45 @@ private static void vertex(VertexConsumer vc, PoseStack.Pose p, float radius, fl
           displayName="Pure Devour"
           description='''8格准星选中生物后，在其中心生成纯客户端渲染的黑洞并放大到完全包裹，随后吞噬并回复3个鸡腿（饱食度满时转为等量饱和度）；Boss免疫，技能期间目标无法移动与攻击。'''
 
-[[dependencies.puredevour]]
-            modId="neoforge"
-            type="required"
-            versionRange="[21.1.2,)"
-            ordering="NONE"
-            side="BOTH"
+          [[dependencies.puredevour]]
+          modId="neoforge"
+          type="required"
+          versionRange="[21.1.2,)"
+          ordering="NONE"
+          side="BOTH"
 
-            [[dependencies.puredevour]]
-            modId="minecraft"
-            type="required"
-            versionRange="[1.21.1,1.22)"
-            ordering="NONE"
-            side="BOTH"
-            EOF
+          [[dependencies.puredevour]]
+          modId="minecraft"
+          type="required"
+          versionRange="[1.21.1,1.22)"
+          ordering="NONE"
+          side="BOTH"
+          EOF
 
-            cat > src/main/resources/pack.mcmeta << 'EOF'
-            {
-              "pack": {
-                "description": "puredevour resources",
-                "pack_format": 34
-              }
+          cat > src/main/resources/pack.mcmeta << 'EOF'
+          {
+            "pack": {
+              "description": "puredevour resources",
+              "pack_format": 34
             }
-            EOF
+          }
+          EOF
 
-            cat > src/main/resources/assets/puredevour/lang/zh_cn.json << 'EOF'
-            {
-              "key.puredevour.devour": "吞噬技能（尖牙）",
-              "key.categories.puredevour": "纯吞噬模组"
-            }
-            EOF
+          cat > src/main/resources/assets/puredevour/lang/zh_cn.json << 'EOF'
+          {
+            "key.puredevour.devour": "吞噬技能（尖牙）",
+            "key.categories.puredevour": "纯吞噬模组"
+          }
+          EOF
 
-            cat > src/main/resources/assets/puredevour/lang/en_us.json << 'EOF'
-            {
-              "key.puredevour.devour": "Devour Skill (Fangs)",
-              "key.categories.puredevour": "Pure Devour"
-            }
-            EOF
+          cat > src/main/resources/assets/puredevour/lang/en_us.json << 'EOF'
+          {
+            "key.puredevour.devour": "Devour Skill (Fangs)",
+            "key.categories.puredevour": "Pure Devour"
+          }
+          EOF
 
-            gradle build --no-daemon
+          gradle build --no-daemon
 
       - name: Upload JAR
         uses: actions/upload-artifact@v4
