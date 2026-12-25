@@ -126,7 +126,6 @@ jobs:
           @EventBusSubscriber(modid = PureDevourMod.MODID)
           public class DevourManager {
 
-              // 时间轴（刻）：0~14 黑洞长大 -> 14 吞噬 -> 客户端 16 起缩小 -> 36 消失
               public static final int GROW_TICKS = 14;
               public static final int DEVOUR_TICK = 14;
               public static final int TOTAL_TICKS = 36;
@@ -484,10 +483,10 @@ jobs:
                   Minecraft mc = Minecraft.getInstance();
                   if (mc.level == null) return;
 
-                  List<ClientBlackHoles.Hole> holes= ClientBlackHoles.all();
+                  List<ClientBlackHoles.Hole> holes = ClientBlackHoles.all();
                   if (holes.isEmpty()) return;
 
-                  float partial = event.getPartialTick();
+                  float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
                   long gameTime = mc.level.getGameTime();
                   Vec3 cam = event.getCamera().getPosition();
                   PoseStack pose = event.getPoseStack();
