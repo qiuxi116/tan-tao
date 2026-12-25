@@ -627,7 +627,7 @@ jobs:
           displayName="Pure Devour"
           description='''8格准星选中生物后，在其中心生成纯客户端渲染的黑洞并放大到完全包裹，随后吞噬并回复3个鸡腿（饱食度满时转为等量饱和度）；Boss免疫，技能期间目标无法移动与攻击。'''
 
-         [[dependencies.puredevour]]
+[[dependencies.puredevour]]
             modId="neoforge"
             type="required"
             versionRange="[21.1.2,)"
@@ -643,7 +643,8 @@ jobs:
             EOF
 
             cat > src/main/resources/pack.mcmeta << 'EOF'
-            { 
+            {
+              "pack": {
                 "description": "puredevour resources",
                 "pack_format": 34
               }
@@ -655,14 +656,16 @@ jobs:
               "key.puredevour.devour": "吞噬技能（尖牙）",
               "key.categories.puredevour": "纯吞噬模组"
             }
-            EOF           cat > src/main/resources/assets/puredevour/lang/en_us.json << 'EOF'
-          {
-            "key.puredevour.devour": "Devour Skill (Fangs)",
-            "key.categories.puredevour": "Pure Devour"
-          }
-          EOF
+            EOF
 
-          gradle build --no-daemon
+            cat > src/main/resources/assets/puredevour/lang/en_us.json << 'EOF'
+            {
+              "key.puredevour.devour": "Devour Skill (Fangs)",
+              "key.categories.puredevour": "Pure Devour"
+            }
+            EOF
+
+            gradle build --no-daemon
 
       - name: Upload JAR
         uses: actions/upload-artifact@v4
