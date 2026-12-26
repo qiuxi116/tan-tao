@@ -54,7 +54,7 @@ jobs:
               id 'net.neoforged.moddev' version '2.0.78'
           }
 
-          version = '1.1.5'
+          version = '1.2.3'
           group = 'com.example.puredevour'
           base { archivesName = 'puredevour' }
 
@@ -84,7 +84,7 @@ jobs:
           @Mod(PureDevourMod.MODID)
           public class PureDevourMod {
               public static final String MODID = "puredevour";
-              public static final String VERSION = "1.1.5";
+              public static final String VERSION = "1.2.3";
 
               public PureDevourMod() {
                   System.out.println("[PureDevour] 模组已加载，版本 " + VERSION);
@@ -92,168 +92,60 @@ jobs:
           }
           EOF
 
-          cat > src/main/java/com/example/puredevour/DevourManager.java << 'EOF'
+          cat > src/main/java/com/example/puredevour/DevourCommands.java << 'EOF'
           package com.example.puredevour;
 
-          import net.minecraft.server.MinecraftServer;
-          import net.minecraft.server.level.ServerLevel;
+          import com.mojang.brigadier.arguments.IntegerArgumentType;
+          import net.minecraft.commands.Commands;
+          import net.minecraft.network.chat.Component;
           import net.minecraft.server.level.ServerPlayer;
-          import net.minecraft.sounds.SoundEvents;
-          import net.minecraft.sounds.SoundSource;
-          import net.minecraft.world.entity.LivingEntity;
-          import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
-          import net.minecraft.world.entity.boss.wither.WitherBoss;
-          import net.minecraft.world.entity.player.Player;
           import net.neoforged.bus.api.SubscribeEvent;
           import net.neoforged.fml.common.EventBusSubscriber;
-          import net.neoforged.neoforge.event.tick.ServerTickEvent;
-          import net.neoforged.neoforge.network.PacketDistributor;
-          import net.neoforged.neoforge.server.ServerLifecycleHooks;
-
-          import java.util.ArrayList;
-          import java.util.HashSet;
-          import java.util.Iterator;
-          import java.util.List;
-          import java.util.Set;
-          import java.util.UUID;
+          import net.neoforged.neoforge.event.RegisterCommandsEvent;
 
           @EventBusSubscriber(modid = PureDevourMod.MODID)
-          public class DevourManager {
-
-              public static final int GROW_TICKS = 14;
-              public static final int DEVOUR_TICK = 14;
-              public static final int TOTAL_TICKS = 36;
-              public static final double SEARCH_RADIUS = 6.0D;
-              public static final double RADIUS_MULTIPLIER = 1.35D;
-
-              private static final List<ActiveDevour> ACTIVE = new ArrayList<>();
-              private static final Set<UUID> CLAIMED = new HashSet<>();
-
-              private static class ActiveDevour {
-                  final UUID playerId;
-                  final UUID targetId;
-                  int ticks = 0;
-
-                  ActiveDevour(UUID playerId, UUID targetId) {
-                      this.playerId = playerId;
-                      this.targetId = targetId;
-                  }
-              }
-
-              public static void castDevour(ServerPlayer player) {
-                  LivingEntity target = findTarget(player, SEARCH_RADIUS);
-                  if (target == null) return;
-                  if (isBoss(target)) return;
-
-                  double w = target.getBbWidth();
-                  double h = target.getBbHeight();
-                  float radius = (float) (0.5D * Math.sqrt(2.0D * w * w + h * h) * RADIUS_MULTIPLIER);
-
-                  ServerLevel level = player.serverLevel();
-                  level.playSound(null, target.getX(), target.getY(), target.getZ(),
-                      SoundEvents.EVOKER_PREPARE_ATTACK, SoundSource.PLAYERS, 1.0F, 1.0F);
-
-                  PacketDistributor.sendToPlayersTrackingEntity(target,
-                      new DevourNetwork.BlackHoleFx(target.getX(), target.getY() + h * 0.5D, target.getZ(), radius));
-
-                  UUID targetId = target.getUUID();
-                  CLAIMED.add(targetId);
-                  ACTIVE.add(new ActiveDevour(player.getUUID(), targetId));
-              }
-
-              private static boolean isBoss(LivingEntity entity) {
-                  return entity instanceof EnderDragon || entity instanceof WitherBoss;
-              }
-
-              private static LivingEntity findTarget(ServerPlayer player, double maxRange) {
-                  LivingEntity best = null;
-                  double bestDist = Double.MAX_VALUE;
-                  double maxDistSq = maxRange * maxRange;
-
-                  var list = player.level().getEntitiesOfClass(
-                      LivingEntity.class,
-                      player.getBoundingBox().inflate(maxRange),
-                      e -> !(e instanceof Player) && e.isAlive() && !isBoss(e) && !CLAIMED.contains(e.getUUID())
-                  );
-
-                  for (LivingEntity e : list) {
-                      double d = player.distanceToSqr(e);
-                      if (d <= maxDistSq && d < bestDist) {
-                          bestDist = d;
-                          best = e;
-                      }
-                  }
-                  return best;
-              }
-
+          public class DevourCommands {
               @SubscribeEvent
-              public static void onServerTick(ServerTickEvent.Post event) {
-                  if (ACTIVE.isEmpty()) return;
-                  MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
-                  if (server == null) return;
-
-                  Iterator<ActiveDevour> it = ACTIVE.iterator();
-                  while (it.hasNext()) {
-                      ActiveDevour ad = it.next();
-
-                      ServerPlayer player = server.getPlayerList().getPlayer(ad.playerId);
-                      if (player == null || !player.isAlive()) {
-                          CLAIMED.remove(ad.targetId);
-                          it.remove();
-                          continue;
-                      }
-
-                      ServerLevel level = player.serverLevel();
-                      var entity = level.getEntity(ad.targetId);
-                      if (!(entity instanceof LivingEntity target) || !target.isAlive()) {
-                          CLAIMED.remove(ad.targetId);
-                          it.remove();
-                          continue;
-                      }
-
-                      if (target.distanceTo(player) > 24.0D) {
-                          CLAIMED.remove(ad.targetId);
-                          it.remove();
-                          continue;
-                      }
-
-                      ad.ticks++;
-
-                      if (ad.ticks < DEVOUR_TICK) {
-                          continue;
-                      }
-
-                      restoreAfterDevour(player);
-
-                      target.stopRiding();
-                      target.ejectPassengers();
-                      target.discard();
-
-                      CLAIMED.remove(ad.targetId);
-                      it.remove();
-                  }
-              }
-
-              private static void restoreAfterDevour(ServerPlayer player) {
-                  final int amount = 1;
-                  var food = player.getFoodData();
-
-                  if (food.getFoodLevel() < 20) {
-                      food.setFoodLevel(Math.min(20, food.getFoodLevel() + amount));
-                      return;
-                  }
-
-                  float maxSat = (float) food.getFoodLevel();
-                  if (food.getSaturationLevel() < maxSat) {
-                      food.setSaturation(Math.min(maxSat, food.getSaturationLevel() + (float) amount));
-                      return;
-                  }
-
-                  float health = player.getHealth();
-                  float maxHealth = player.getMaxHealth();
-                  if (health < maxHealth) {
-                      player.setHealth(Math.min(maxHealth, health + (float) amount));
-                  }
+              public static void onRegisterCommands(RegisterCommandsEvent event) {
+                  event.getDispatcher().register(
+                      Commands.literal("pdlevel").requires(s -> s.hasPermission(2))
+                          .then(Commands.argument("level", IntegerArgumentType.integer(0, 20))
+                              .executes(ctx -> {
+                                  if (ctx.getSource().getEntity() instanceof ServerPlayer p) {
+                                      int lv = IntegerArgumentType.getInteger(ctx, "level");
+                                      DevourManager.setLevel(p, lv);
+                                      ctx.getSource().sendSuccess(() -> Component.literal("等级已设为 " + lv), false);
+                                      return 1;
+                                  }
+                                  return 0;
+                              }))
+                  );
+                  event.getDispatcher().register(
+                      Commands.literal("pdrejuv").requires(s -> s.hasPermission(2))
+                          .then(Commands.argument("n", IntegerArgumentType.integer(0, 999))
+                              .executes(ctx -> {
+                                  if (ctx.getSource().getEntity() instanceof ServerPlayer p) {
+                                      int n = IntegerArgumentType.getInteger(ctx, "n");
+                                      p.getPersistentData().putInt("PD_RejuvChances", n);
+                                      ctx.getSource().sendSuccess(() -> Component.literal("反刍机会已设为 " + n), false);
+                                      return 1;
+                                  }
+                                  return 0;
+                              }))
+                  );
+                  event.getDispatcher().register(
+                      Commands.literal("pdchance").requires(s -> s.hasPermission(2))
+                          .then(Commands.argument("n", IntegerArgumentType.integer(0, 999))
+                              .executes(ctx -> {
+                                  if (ctx.getSource().getEntity() instanceof ServerPlayer p) {
+                                      int n = IntegerArgumentType.getInteger(ctx, "n");
+                                      p.getPersistentData().putInt("PD_RejuvChances", n);
+                                      ctx.getSource().sendSuccess(() -> Component.literal("反刍机会已设为 " + n), false);
+                                      return 1;
+                                  }
+                                  return 0;
+                              }))
+                  );
               }
           }
           EOF
@@ -277,9 +169,7 @@ jobs:
           public class DevourNetwork {
 
               public record BlackHoleFx(double x, double y, double z, float radius) implements CustomPacketPayload {
-                  public static final CustomPacketPayload.Type<BlackHoleFx> TYPE =
-                      new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID, "black_hole_fx"));
-
+                  public static final Type<BlackHoleFx> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID, "black_hole_fx"));
                   public static final StreamCodec<RegistryFriendlyByteBuf, BlackHoleFx> STREAM_CODEC = StreamCodec.composite(
                       ByteBufCodecs.DOUBLE, BlackHoleFx::x,
                       ByteBufCodecs.DOUBLE, BlackHoleFx::y,
@@ -287,109 +177,379 @@ jobs:
                       ByteBufCodecs.FLOAT, BlackHoleFx::radius,
                       BlackHoleFx::new
                   );
-
-                  @Override
-                  public CustomPacketPayload.Type<? extends CustomPacketPayload> type() {
-                      return TYPE;
-                  }
+                  @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
               }
 
               public record CastDevourPayload() implements CustomPacketPayload {
-                  public static final CustomPacketPayload.Type<CastDevourPayload> TYPE =
-                      new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID, "cast_devour"));
+                  public static final Type<CastDevourPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID, "cast_devour"));
+                  public static final StreamCodec<RegistryFriendlyByteBuf, CastDevourPayload> STREAM_CODEC = StreamCodec.unit(new CastDevourPayload());
+                  @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+              }
 
-                  public static final StreamCodec<RegistryFriendlyByteBuf, CastDevourPayload> STREAM_CODEC =
-                      StreamCodec.unit(new CastDevourPayload());
+              public record RejuvCastPayload() implements CustomPacketPayload {
+                  public static final Type<RejuvCastPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID, "rejuv_cast"));
+                  public static final StreamCodec<RegistryFriendlyByteBuf, RejuvCastPayload> STREAM_CODEC = StreamCodec.unit(new RejuvCastPayload());
+                  @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+              }
 
-                  @Override
-                  public CustomPacketPayload.Type<? extends CustomPacketPayload> type() {
-                      return TYPE;
-                  }
+              public record MarkSyncPayload(int entityId, int level) implements CustomPacketPayload {
+                  public static final Type<MarkSyncPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID, "mark_sync"));
+                  public static final StreamCodec<RegistryFriendlyByteBuf, MarkSyncPayload> STREAM_CODEC = StreamCodec.composite(
+                      ByteBufCodecs.VAR_INT, MarkSyncPayload::entityId,
+                      ByteBufCodecs.VAR_INT, MarkSyncPayload::level,
+                      MarkSyncPayload::new
+                  );
+                  @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
               }
 
               @SubscribeEvent
               public static void register(RegisterPayloadHandlersEvent event) {
-                  PayloadRegistrar registrar = event.registrar("1");
-                  registrar.playToClient(BlackHoleFx.TYPE, BlackHoleFx.STREAM_CODEC, DevourNetwork::handleFx);
-                  registrar.playToServer(CastDevourPayload.TYPE, CastDevourPayload.STREAM_CODEC, DevourNetwork::handleCast);
-              }
-
-              private static void handleFx(BlackHoleFx payload, IPayloadContext context) {
-                  context.enqueueWork(() ->
-                      com.example.puredevour.client.ClientBlackHoles.add(payload.x(), payload.y(), payload.z(), payload.radius()));
-              }
-
-              private static void handleCast(CastDevourPayload payload, IPayloadContext context) {
-                  context.enqueueWork(() -> {
-                      if (context.player() instanceof ServerPlayer sp) {
-                          DevourManager.castDevour(sp);
-                      }
-                  });
+                  PayloadRegistrar r = event.registrar("1");
+                  r.playToClient(BlackHoleFx.TYPE, BlackHoleFx.STREAM_CODEC, (p, c) -> c.enqueueWork(() -> com.example.puredevour.client.ClientState.addHole(p.x(), p.y(), p.z(), p.radius())));
+                  r.playToClient(MarkSyncPayload.TYPE, MarkSyncPayload.STREAM_CODEC, (p, c) -> c.enqueueWork(() -> com.example.puredevour.client.ClientState.setMarked(p.entityId(), p.level())));
+                  r.playToServer(CastDevourPayload.TYPE, CastDevourPayload.STREAM_CODEC, (p, c) -> c.enqueueWork(() -> { if (c.player() instanceof ServerPlayer sp) DevourManager.castDevour(sp); }));
+                  r.playToServer(RejuvCastPayload.TYPE, RejuvCastPayload.STREAM_CODEC, (p, c) -> c.enqueueWork(() -> { if (c.player() instanceof ServerPlayer sp) DevourManager.castRejuvenate(sp); }));
               }
           }
           EOF
 
-          cat > src/main/java/com/example/puredevour/client/ClientBlackHoles.java << 'EOF'
+          cat > src/main/java/com/example/puredevour/DevourManager.java << 'EOF'
+          package com.example.puredevour;
+
+          import net.minecraft.core.registries.BuiltInRegistries;
+          import net.minecraft.nbt.CompoundTag;
+          import net.minecraft.nbt.ListTag;
+          import net.minecraft.nbt.StringTag;
+          import net.minecraft.nbt.Tag;
+          import net.minecraft.resources.ResourceLocation;
+          import net.minecraft.server.MinecraftServer;
+          import net.minecraft.server.level.ServerLevel;
+          import net.minecraft.server.level.ServerPlayer;
+          import net.minecraft.world.entity.Entity;
+          import net.minecraft.world.entity.EntityType;
+          import net.minecraft.world.entity.LivingEntity;
+          import net.minecraft.world.entity.Mob;
+          import net.minecraft.world.entity.ai.attributes.Attributes;
+          import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
+          import net.minecraft.world.entity.boss.wither.WitherBoss;
+          import net.minecraft.world.entity.player.Player;
+          import net.neoforged.bus.api.SubscribeEvent;
+          import net.neoforged.fml.common.EventBusSubscriber;
+          import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+          import net.neoforged.neoforge.event.tick.ServerTickEvent;
+          import net.neoforged.neoforge.network.PacketDistributor;
+          import net.neoforged.neoforge.server.ServerLifecycleHooks;
+
+          import java.util.ArrayList;
+          import java.util.HashMap;
+          import java.util.HashSet;
+          import java.util.Iterator;
+          import java.util.List;
+          import java.util.Map;
+          import java.util.Set;
+          import java.util.UUID;
+
+          @EventBusSubscriber(modid = PureDevourMod.MODID)
+          public class DevourManager {
+
+              public static final int DEVOUR_TICK = 14;
+              public static final double SEARCH_RADIUS = 10.0D;
+              public static final double RADIUS_MULTIPLIER = 1.35D;
+              public static final int MAX_LEVEL = 20;
+
+              private static final List<ActiveDevour> ACTIVE = new ArrayList<>();
+              private static final Set<UUID> CLAIMED = new HashSet<>();
+              private static final Map<UUID, MarkData> MARKED = new HashMap<>();
+
+              private static class ActiveDevour {
+                  final UUID playerId;
+                  final UUID targetId;
+                  int ticks;
+                  ActiveDevour(UUID p, UUID t) {
+                      playerId = p;
+                      targetId = t;
+                  }
+              }
+
+              private static class MarkData {
+                  int level;
+                  long startTick;
+                  int used;
+                  float origMax;
+                  boolean halved;
+
+                  MarkData(int lv, long st, float om) {
+                      level = lv;
+                      startTick = st;
+                      origMax = om;
+                  }
+              }
+
+              public static int level(ServerPlayer player) {
+                  CompoundTag d = player.getPersistentData();
+                  int raw = Math.max(d.getInt("PD_Mobs") / 200, d.getInt("PD_Blocks") / 2000);
+                  return Math.max(0, Math.min(MAX_LEVEL, raw - d.getInt("PD_Penalty")));
+              }
+
+              public static void setLevel(ServerPlayer player, int lv) {
+                  int c = Math.max(0, Math.min(MAX_LEVEL, lv));
+                  CompoundTag d = player.getPersistentData();
+                  d.putInt("PD_Mobs", c * 200);
+                  d.putInt("PD_Blocks", 0);
+                  d.putInt("PD_Penalty", 0);
+                  d.putInt("PD_ShownLevel", c);
+                  applyLevel(player, c);
+              }
+
+              private static void applyLevel(ServerPlayer p, int lv) {
+                  if (lv >= 5) {
+                      p.getAbilities().mayfly = true;
+                      p.onUpdateAbilities();
+                  }
+              }
+
+              public static void addDevour(ServerPlayer player, int halfUnits) {
+                  if (player == null) return;
+                  CompoundTag d = player.getPersistentData();
+                  int units = d.getInt("PD_HalfUnits") + halfUnits;
+                  d.putInt("PD_HalfUnits", units);
+
+                  int maxBonus = units / 20;
+                  var attr = player.getAttribute(Attributes.MAX_HEALTH);
+                  if (attr != null) attr.setBaseValue(20.0D + maxBonus);
+
+                  int earned = units / 100;
+                  int prev = d.getInt("PD_RejuvEarned");
+                  if (earned > prev) {
+                      d.putInt("PD_RejuvChances", d.getInt("PD_RejuvChances") + (earned - prev));
+                      d.putInt("PD_RejuvEarned", earned);
+                  }
+              }
+
+              private static void recordEaten(ServerPlayer player, LivingEntity target) {
+                  ResourceLocation key = BuiltInRegistries.ENTITY_TYPE.getKey(target.getType());
+                  if (key == null) return;
+                  CompoundTag d = player.getPersistentData();
+                  ListTag old = d.getList("PD_EatenTypes", Tag.TAG_STRING);
+                  ListTag list = new ListTag();
+                  int keep = Math.min(old.size(), 99);
+                  for (int i = old.size() - keep; i < old.size(); i++) {
+                      list.add(old.get(i));
+                  }
+                  list.add(StringTag.valueOf(key.toString()));
+                  d.put("PD_EatenTypes", list);
+              }
+
+              private static boolean isBoss(LivingEntity e) {
+                  return e instanceof EnderDragon || e instanceof WitherBoss;
+              }
+
+              private static LivingEntity findTarget(ServerPlayer player, double maxRange) {
+                  LivingEntity best = null;
+                  double bestD = Double.MAX_VALUE;
+                  double maxSq = maxRange * maxRange;
+                  var list = player.level().getEntitiesOfClass(
+                      LivingEntity.class,
+                      player.getBoundingBox().inflate(maxRange),
+                      e -> !(e instanceof Player) && e.isAlive() && !isBoss(e) && !CLAIMED.contains(e.getUUID())
+                  );
+                  for (LivingEntity e : list) {
+                      double d = player.distanceToSqr(e);
+                      if (d <= maxSq && d < bestD) {
+                          bestD = d;
+                          best = e;
+                      }
+                  }
+                  return best;
+              }
+
+              public static void castDevour(ServerPlayer player) {
+                  LivingEntity target = findTarget(player, SEARCH_RADIUS);
+                  if (target == null) return;
+                  if (MARKED.containsKey(target.getUUID()) && player.getRandom().nextFloat() > 0.6F) return;
+
+                  double w = target.getBbWidth();
+                  double h = target.getBbHeight();
+                  float radius = (float) (0.5D * Math.sqrt(2.0D * w * w + h * h) * RADIUS_MULTIPLIER);
+
+                  PacketDistributor.sendToPlayersTrackingEntity(target,
+                      new DevourNetwork.BlackHoleFx(target.getX(), target.getY() + h * 0.5D, target.getZ(), radius));
+
+                  CLAIMED.add(target.getUUID());
+                  ACTIVE.add(new ActiveDevour(player.getUUID(), target.getUUID()));
+              }
+
+              public static void castRejuvenate(ServerPlayer player) {
+                  CompoundTag d = player.getPersistentData();
+                  if (d.getInt("PD_RejuvChances") <= 0) return;
+                  ListTag types = d.getList("PD_EatenTypes", Tag.TAG_STRING);
+                  if (types.isEmpty()) return;
+
+                  d.putInt("PD_RejuvChances", d.getInt("PD_RejuvChances") - 1);
+                  int count = 1 + player.getRandom().nextInt(3);
+                  ServerLevel level = player.serverLevel();
+                  long now = level.getGameTime();
+
+                  for (int i = 0; i < count; i++) {
+                      String id = types.getString(player.getRandom().nextInt(types.size()));
+                      ResourceLocation rl = ResourceLocation.tryParse(id);
+                      if (rl == null) continue;
+                      EntityType<?> et = BuiltInRegistries.ENTITY_TYPE.get(rl);
+                      if (et == null) continue;
+
+                      Entity ent = et.create(level);
+                      if (!(ent instanceof LivingEntity le)) continue;
+                      if (isBoss(le)) continue;
+
+                      double ang = player.getRandom().nextDouble() * Math.PI * 2.0D;
+                      double rad = 4.0D + player.getRandom().nextDouble() * 4.0D;
+                      double x = player.getX() + Math.cos(ang) * rad;
+                      double z = player.getZ() + Math.sin(ang) * rad;
+                      double y = player.getY() + 1.0D;
+
+                      le.moveTo(x, y, z, player.getRandom().nextFloat() * 360.0F, 0.0F);
+
+                      float baseMax = le.getMaxHealth();
+                      float reduced = Math.max(1.0F, baseMax * (0.70F + player.getRandom().nextFloat() * 0.20F));
+                      var attr = le.getAttribute(Attributes.MAX_HEALTH);
+                      if (attr != null) attr.setBaseValue(reduced);
+                      le.setHealth(reduced);
+                      if (le instanceof Mob mob) mob.setTarget(null);
+
+                      level.addFreshEntity(le);
+                      MARKED.put(le.getUUID(), new MarkData(1, now, reduced));
+                      syncMark(le, 1);
+                  }var ent = player.serverLevel().getEntity(ad.targetId);
+                      if (!(ent instanceof LivingEntity target) || !target.isAlive() || target.distanceTo(player) > 28.0D) {
+                          CLAIMED.remove(ad.targetId);
+                          ait.remove();
+                          continue;
+                      }
+                      if (++ad.ticks >= DEVOUR_TICK) {
+                          recordEaten(player, target);
+                          addDevour(player, 2);
+                          if (MARKED.containsKey(target.getUUID())) {
+                              MARKED.remove(target.getUUID());
+                              syncMark(target, 0);
+                          }
+                          target.stopRiding();
+                          target.ejectPassengers();
+                          target.discard();
+                          CLAIMED.remove(ad.targetId);
+                          ait.remove();
+                      }
+                  }
+
+                  for (Map.Entry<UUID, MarkData> en : new ArrayList<>(MARKED.entrySet())) {
+                      LivingEntity e = findEntity(server, en.getKey());
+                      if (e == null || !e.isAlive()) {
+                          MARKED.remove(en.getKey());
+                          continue;
+                      }
+                      MarkData md = en.getValue();
+                      int newLv = Math.min(3, 1 + (int) ((now - md.startTick) / 1200L));
+                      if (newLv != md.level) {
+                          md.level = newLv;
+                          syncMark(e, newLv);
+                      }
+                      if (e instanceof Mob mob) {
+                          LivingEntity cur = mob.getTarget();
+                          if (cur == null || cur instanceof Player || MARKED.containsKey(cur.getUUID())) {
+                              mob.setTarget(null);
+                              LivingEntity cand = null;
+                              double best = Double.MAX_VALUE;
+                              var list = mob.level().getEntitiesOfClass(
+                                  LivingEntity.class,
+                                  mob.getBoundingBox().inflate(16.0D),
+                                  x -> x != mob && x.isAlive() && !(x instanceof Player) && !MARKED.containsKey(x.getUUID()) && !isBoss(x)
+                              );
+                              for (LivingEntity x : list) {
+                                  double d = mob.distanceToSqr(x);
+                                  if (d < best) {
+                                      best = d;
+                                      cand = x;
+                                  }
+                              }
+                              mob.setTarget(cand);
+                          }
+                      }
+                  }
+              }
+
+              @SubscribeEvent
+              public static void onLivingDeath(LivingDeathEvent event) {
+                  if (!(event.getEntity() instanceof LivingEntity e)) return;
+                  MarkData md = MARKED.get(e.getUUID());
+                  if (md == null) return;
+
+                  int total = md.level;
+                  if (md.used < total) {
+                      boolean last = (md.used + 1 == total);
+                      md.used++;
+                      event.setCanceled(true);
+
+                      float newMax;
+                      if (last && !md.halved) {
+                          newMax = md.origMax * 0.5F;
+                          md.halved = true;
+                      } else {
+                          newMax = e.getMaxHealth();
+                      }
+                      var attr = e.getAttribute(Attributes.MAX_HEALTH);
+                      if (attr != null) attr.setBaseValue(newMax);
+                      e.setHealth(newMax);
+                      e.deathTime = 0;
+                      e.clearFire();
+                      syncMark(e, md.level);
+                  } else {
+                      MARKED.remove(e.getUUID());
+                      syncMark(e, 0);
+                  }
+              }
+          }
+          EOF
+
+          cat > src/main/java/com/example/puredevour/client/ClientState.java << 'EOF'
           package com.example.puredevour.client;
 
           import net.minecraft.client.Minecraft;
 
+          import java.util.ArrayList;
+          import java.util.HashMap;
           import java.util.List;
-          import java.util.concurrent.CopyOnWriteArrayList;
+          import java.util.Map;
 
-          public final class ClientBlackHoles {
-
-              public static final int GROW_TICKS = 14;
-              public static final int SHRINK_START = 16;
-              public static final int TOTAL_TICKS = 36;
-
-              public static final class Hole {
-                  public final double x;
-                  public final double y;
-                  public final double z;
-                  public final float radius;
-                  public final long startTick;
-
-                  Hole(double x, double y, double z, float radius, long startTick) {
+          public final class ClientState {
+              public static class Hole {
+                  public double x, y, z;
+                  public float radius;
+                  public long start;
+                  Hole(double x, double y, double z, float r, long s) {
                       this.x = x;
                       this.y = y;
                       this.z = z;
-                      this.radius = radius;
-                      this.startTick = startTick;
-                  }
-
-                  public float radiusAt(float t) {
-                      if (t < 0.0F || t >= TOTAL_TICKS) return 0.0F;
-                      if (t <= GROW_TICKS) {
-                          float p = t / (float) GROW_TICKS;
-                          float e = 1.0F - (1.0F - p) * (1.0F - p);
-                          return radius * e;
-                      }
-                      if (t <= SHRINK_START) {
-                          return radius;
-                      }
-                      float q = (t - SHRINK_START) / (float) (TOTAL_TICKS - SHRINK_START);
-                      float e = (1.0F - q) * (1.0F - q);
-                      return radius * e;
+                      this.radius = r;
+                      this.start = s;
                   }
               }
 
-              private static final List<Hole> HOLES = new CopyOnWriteArrayList<>();
+              public static final List<Hole> HOLES = new ArrayList<>();
+              public static final Map<Integer, Integer> MARKED = new HashMap<>();
 
-              private ClientBlackHoles() {}
+              private ClientState() {}
 
-              public static void add(double x, double y, double z, float radius) {
+              public static void addHole(double x, double y, double z, float r) {
                   Minecraft mc = Minecraft.getInstance();
-                  if (mc.level == null) return;
-                  HOLES.add(new Hole(x, y, z, radius, mc.level.getGameTime()));
+                  if (mc.level != null) HOLES.add(new Hole(x, y, z, r, mc.level.getGameTime()));
               }
 
-              public static List<Hole> all() {
-                  return HOLES;
+              public static void setMarked(int id, int lv) {
+                  if (lv <= 0) MARKED.remove(id);
+                  else MARKED.put(id, lv);
               }
 
               public static void cleanup(long now) {
-                  HOLES.removeIf(h -> now - h.startTick >= TOTAL_TICKS);
+                  HOLES.removeIf(h -> now - h.start >= 36);
               }
           }
           EOF
@@ -400,23 +560,25 @@ jobs:
           import com.example.puredevour.PureDevourMod;
           import com.mojang.blaze3d.vertex.PoseStack;
           import com.mojang.blaze3d.vertex.VertexConsumer;
+          import com.mojang.math.Axis;
           import net.minecraft.client.Minecraft;
           import net.minecraft.client.renderer.MultiBufferSource;
           import net.minecraft.client.renderer.RenderType;
           import net.minecraft.client.renderer.texture.OverlayTexture;
           import net.minecraft.resources.ResourceLocation;
+          import net.minecraft.util.Mth;
+          import net.minecraft.world.entity.Entity;
           import net.minecraft.world.phys.Vec3;
           import net.neoforged.api.distmarker.Dist;
           import net.neoforged.bus.api.SubscribeEvent;
           import net.neoforged.fml.common.EventBusSubscriber;
           import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 
-          import java.util.List;
-
           @EventBusSubscriber(modid = PureDevourMod.MODID, value = Dist.CLIENT)
           public class BlackHoleRenderer {
 
-              private static final ResourceLocation TEX = ResourceLocation.withDefaultNamespace("textures/block/black_concrete.png");
+              private static final ResourceLocation BLACK = ResourceLocation.withDefaultNamespace("textures/block/black_concrete.png");
+              private static final ResourceLocation WHITE = ResourceLocation.withDefaultNamespace("textures/block/white_concrete.png");
               private static final int SEG_U = 24;
               private static final int SEG_V = 12;
               private static final int FULL_BRIGHT = 0xF000F0;
@@ -428,38 +590,117 @@ jobs:
                   Minecraft mc = Minecraft.getInstance();
                   if (mc.level == null) return;
 
-                  List<ClientBlackHoles.Hole> holes = ClientBlackHoles.all();
-                  if (holes.isEmpty()) return;
-
                   float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
-                  long gameTime = mc.level.getGameTime();
+                  long now = mc.level.getGameTime();
                   Vec3 cam = event.getCamera().getPosition();
                   PoseStack pose = event.getPoseStack();
 
                   MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
-                  RenderType solid = RenderType.entitySolid(TEX);
-                  RenderType glint = RenderType.entityGlint();
 
-                  for (ClientBlackHoles.Hole hole : holes) {
-                      float t = (gameTime - hole.startTick) + partial;
-                      float r = hole.radiusAt(t);
-                      if (r <= 0.0F) continue;
+                  RenderType glowType = RenderType.entityTranslucent(WHITE);
+                  VertexConsumer gv = buffers.getBuffer(glowType);
+                  for (ClientState.Hole h : ClientState.HOLES) {
+                      float t = (now - h.start) + partial;
+                      if (t < 0 || t >= 36) continue;
+                      float r = radiusAt(h.radius, t);
 
                       pose.pushPose();
-                      pose.translate(hole.x - cam.x, hole.y - cam.y, hole.z - cam.z);
-
-                      drawSphere(pose, buffers.getBuffer(solid), r);buffers.endBatch(solid);
-
-                      drawSphere(pose, buffers.getBuffer(glint), r);
-                      buffers.endBatch(glint);
-
+                      pose.translate(h.x - cam.x, h.y - cam.y, h.z - cam.z);
+                      drawSphere(pose, gv, r * 1.22F, 0.85F, 0.45F, 1.0F, 0.45F);
+                      drawSphere(pose, gv, r * 1.45F, 0.40F, 0.90F, 1.0F, 0.22F);
                       pose.popPose();
                   }
+                  buffers.endBatch(glowType);
 
-                  ClientBlackHoles.cleanup(gameTime);
+                  RenderType solidType = RenderType.entitySolid(BLACK);
+                  VertexConsumer sv = buffers.getBuffer(solidType);
+                  for (ClientState.Hole h : ClientState.HOLES) {
+                      float t = (now - h.start) + partial;
+                      if (t < 0 || t >= 36) continue;
+                      float r = radiusAt(h.radius, t);
+
+                      pose.pushPose();
+                      pose.translate(h.x - cam.x, h.y - cam.y, h.z - cam.z);
+                      drawSphere(pose, sv, r, 1.0F, 1.0F, 1.0F, 1.0F);
+                      pose.popPose();
+                  }
+                  buffers.endBatch(solidType);
+
+                  RenderType glintType = RenderType.entityGlint();
+                  VertexConsumer glv = buffers.getBuffer(glintType);
+                  for (ClientState.Hole h : ClientState.HOLES) {
+                      float t = (now - h.start) + partial;
+                      if (t < 0 || t >= 36) continue;
+                      float r = radiusAt(h.radius, t);
+
+                      pose.pushPose();
+                      pose.translate(h.x - cam.x, h.y - cam.y, h.z - cam.z);
+                      drawSphere(pose, glv, r * 1.02F, 1.0F, 1.0F, 1.0F, 1.0F);
+                      pose.popPose();
+                  }
+                  buffers.endBatch(glintType);
+
+                  RenderType markGlowType = RenderType.entityTranslucent(WHITE);
+                  VertexConsumer mgv = buffers.getBuffer(markGlowType);
+                  for (var en : ClientState.MARKED.entrySet()) {
+                      Entity e = mc.level.getEntity(en.getKey());
+                      if (e == null) continue;
+
+                      drawRejuvGlow(pose, mgv, e, cam, partial, en.getValue());
+                  }
+                  buffers.endBatch(markGlowType);
+
+                  RenderType lineType = RenderType.lines();
+                  VertexConsumer lv = buffers.getBuffer(lineType);
+                  for (ClientState.Hole h : ClientState.HOLES) {
+                      float t = (now - h.start) + partial;
+                      if (t < 0 || t >= 36) continue;
+                      float r = radiusAt(h.radius, t);
+
+                      drawDistortionRings(pose, lv, h.x - cam.x, h.y - cam.y, h.z - cam.z, r, now, partial);
+                  }
+                  buffers.endBatch(lineType);
+
+                  ClientState.cleanup(now);
               }
 
-              private static void drawSphere(PoseStack pose, VertexConsumer vc, float radius) {
+              private static void drawRejuvGlow(PoseStack pose, VertexConsumer vc, Entity e, Vec3 cam,
+                                                float partial, int level) {
+                  float w = e.getBbWidth();
+                  float h = e.getBbHeight();
+                  float yaw = Mth.rotLerp(partial, e.yRotO, e.getYRot());
+
+                  int hash = e.getId() * 1103515245 + 12345;
+                  int mask = hash & 0x3F;
+                  if (Integer.bitCount(mask) < 2) mask |= 0x03;
+
+                  boolean purple = (hash & 0x40) != 0;
+                  float r = purple ? 0.72F : 1.0F;
+                  float g = purple ? 0.22F : 0.08F;
+                  float b = purple ? 1.0F : 0.08F;
+                  float a = 0.55F + 0.12F * level;
+
+                  float size = Math.max(0.12F, w * 0.32F);
+
+                  pose.pushPose();
+                  pose.translate(e.getX() - cam.x, e.getY() - cam.y, e.getZ() - cam.z);
+                  pose.mulPose(Axis.YP.rotationDegrees(-yaw));
+
+                  if ((mask & 1) != 0) drawSphere(pose, vc, size, 0.0F, h * 0.85F, 0.0F, r, g, b, a);
+                  if ((mask & 2) != 0) drawSphere(pose, vc, size * 0.8F, -w * 0.55F, h * 0.65F, 0.0F, r, g, b, a);
+                  if ((mask & 4) != 0) drawSphere(pose, vc, size * 0.8F, w * 0.55F, h * 0.65F, 0.0F, r, g, b, a);
+                  if ((mask & 8) != 0) drawSphere(pose, vc, size * 0.8F, -w * 0.25F, h * 0.20F, 0.0F, r, g, b, a);
+                  if ((mask & 16) != 0) drawSphere(pose, vc, size * 0.8F, w * 0.25F, h * 0.20F, 0.0F, r, g, b, a);
+                  if ((mask & 32) != 0) drawSphere(pose, vc, size * 0.9F, w * 0.30F, h * 0.55F, 0.0F, r, g, b, a);
+
+                  pose.popPose();
+              }
+
+              private static void drawSphere(PoseStack pose, VertexConsumer vc, float size,
+                                             float dx, float dy, float dz,
+                                             float r, float g, float b, float a) {
+                  pose.pushPose();
+                  pose.translate(dx, dy, dz);
                   PoseStack.Pose p = pose.last();
                   for (int i = 0; i < SEG_V; i++) {
                       float v0 = (float) i / SEG_V;
@@ -471,20 +712,90 @@ jobs:
                           float u1 = (float) (j + 1) / SEG_U;
                           float th0 = (float) (Math.PI * 2.0 * u0);
                           float th1 = (float) (Math.PI * 2.0 * u1);
-                          vertex(vc, p, radius, phi0, th0, u0, v0);
-                          vertex(vc, p, radius, phi1, th0, u0, v1);
-                          vertex(vc, p, radius, phi1, th1, u1, v1);
-                          vertex(vc, p, radius, phi0, th1, u1, v0);
+                          vertex(vc, p, size, phi0, th0, u0, v0, r, g, b, a);
+                          vertex(vc, p, size, phi1, th0, u0, v1, r, g, b, a);
+                          vertex(vc, p, size, phi1, th1, u1, v1, r, g, b, a);
+                          vertex(vc, p, size, phi0, th1, u1, v0, r, g, b, a);
                       }
                   }
+                  pose.popPose();
               }
 
-              private static void vertex(VertexConsumer vc, PoseStack.Pose p, float radius, float phi, float theta, float u, float v) {
-                  float nx = (float) (Math.cos(phi) * Math.cos(theta));
+              private static void drawDistortionRings(PoseStack pose, VertexConsumer vc,
+                                                      double cx, double cy, double cz,
+                                                      float r, long now, float partial) {
+                  float ang = (now % 3600L + partial) * 0.04F;
+                  pose.pushPose();
+                  pose.translate(cx, cy, cz);
+
+                  pose.pushPose();
+                  pose.mulPose(Axis.YP.rotationDegrees(ang * 40.0F));
+                  pose.mulPose(Axis.XP.rotationDegrees(30.0F));
+                  drawCircle(pose, vc, r * 1.18F, 0.85F, 0.45F, 1.0F, 0.75F, 32);
+                  pose.popPose();
+
+                  pose.pushPose();
+                  pose.mulPose(Axis.YP.rotationDegrees(-ang * 30.0F));
+                  pose.mulPose(Axis.ZP.rotationDegrees(45.0F));
+                  drawCircle(pose, vc, r * 1.30F, 0.40F, 0.90F, 1.0F, 0.65F, 32);
+                  pose.popPose();
+
+                  pose.pushPose();
+                  pose.mulPose(Axis.XP.rotationDegrees(ang * 50.0F));
+                  pose.mulPose(Axis.YP.rotationDegrees(70.0F));
+                  drawCircle(pose, vc, r * 1.42F, 0.85F, 0.45F, 1.0F, 0.55F, 32);
+                  pose.popPose();
+
+                  pose.pushPose();
+                  pose.mulPose(Axis.ZP.rotationDegrees(ang * 35.0F));
+                  pose.mulPose(Axis.XP.rotationDegrees(80.0F));
+                  drawCircle(pose, vc, r * 1.54F, 0.40F, 0.90F, 1.0F, 0.45F, 32);
+                  pose.popPose();
+
+                  pose.popPose();
+              }
+
+              private static void drawCircle(PoseStack pose, VertexConsumer vc, float radius,
+                                             float r, float g, float b, float a, int segments) {
+                  PoseStack.Pose p = pose.last();
+                  for (int i = 0; i < segments; i++) {
+                      float a0 = (float) (Math.PI * 2.0 * i / segments);
+                      float a1 = (float) (Math.PI * 2.0 * (i + 1) / segments);
+                      float x0 = (float) Math.cos(a0) * radius;
+                      float y0 = (float) Math.sin(a0) * radius;
+                      float x1 = (float) Math.cos(a1) * radius;
+                      float y1 = (float) Math.sin(a1) * radius;
+                      lineVertex(vc, p, x0, y0, 0.0F, r, g, b, a);
+                      lineVertex(vc, p, x1, y1, 0.0F, r, g, b, a);
+                  }
+          }private static void lineVertex(VertexConsumer vc, PoseStack.Pose p,
+                                             float x, float y, float z,
+                                             float r, float g, float b, float a) {
+                  vc.addVertex(p, x, y, z)
+                      .setColor(r, g, b, a)
+                      .setNormal(p, 0.0F, 0.0F, 1.0F);
+              }
+
+              private static float radiusAt(float base, float t) {
+                  if (t < 0 || t >= 36) return 0;
+                  if (t <= 14) {
+                      float p = t / 14F;
+                      return base * (1 - (1 - p) * (1 - p));
+                  }
+                  if (t <= 16) return base;
+                  float q = (t - 16) / 20F;
+                  return base * (1 - q) * (1 - q);
+              }
+
+              private static void vertex(VertexConsumer vc, PoseStack.Pose p,
+                                         float rad, float phi, float th,
+                                         float u, float v,
+                                         float r, float g, float b, float a) {
+                  float nx = (float) (Math.cos(phi) * Math.cos(th));
                   float ny = (float) Math.sin(phi);
-                  float nz = (float) (Math.cos(phi) * Math.sin(theta));
-                  vc.addVertex(p, nx * radius, ny * radius, nz * radius)
-                      .setColor(1.0F, 1.0F, 1.0F, 1.0F)
+                  float nz = (float) (Math.cos(phi) * Math.sin(th));
+                  vc.addVertex(p, nx * rad, ny * rad, nz * rad)
+                      .setColor(r, g, b, a)
                       .setUv(u, v)
                       .setOverlay(OverlayTexture.NO_OVERLAY)
                       .setLight(FULL_BRIGHT)
@@ -514,9 +825,17 @@ jobs:
                   "key.categories.puredevour"
               );
 
+              public static final KeyMapping REJUV = new KeyMapping(
+                  "key.puredevour.rejuv",
+                  InputConstants.Type.KEYSYM,
+                  GLFW.GLFW_KEY_R,
+                  "key.categories.puredevour"
+              );
+
               @SubscribeEvent
               public static void onRegister(RegisterKeyMappingsEvent event) {
                   event.register(DEVOUR);
+                  event.register(REJUV);
               }
           }
           EOF
@@ -543,6 +862,9 @@ jobs:
                   while (KeyBindings.DEVOUR.consumeClick()) {
                       PacketDistributor.sendToServer(new DevourNetwork.CastDevourPayload());
                   }
+                  while (KeyBindings.REJUV.consumeClick()) {
+                      PacketDistributor.sendToServer(new DevourNetwork.RejuvCastPayload());
+                  }
               }
           }
           EOF
@@ -554,9 +876,9 @@ jobs:
 
           [[mods]]
           modId="puredevour"
-          version="1.1.5"
+          version="1.2.3"
           displayName="Pure Devour"
-          description='''按技能键自动锁定 6 格内离玩家最近的未锁定生物，在其中心生成放大的纯客户端黑洞，14 刻后吞噬并回复 1 点饱食度；饱食度满转 1 点饱和度，饱和度满转 1 点生命值。技能无冷却可连续释放，每次只吞噬一个生物；目标在技能期间可正常移动和攻击；Boss 免疫，无失明和打嗝声。'''
+          description='''黑洞吞噬与反刍技能：10格内自动锁定最近未锁定生物，14刻后吞噬；每吞噬10只+1生命上限，每50只+1反刍机会；反刍随机召唤1~3只曾经吞噬过的生物，其最大生命降低到70%~90%，缺失部位发出红或紫光；被反刍生物不攻击玩家和同类、攻击其他生物，每存活1分钟升1级最高3级，按等级复活并在最后复活生命上限减半；吞噬反刍生物60%成功；无冷却，目标可移动攻击，Boss免疫。'''
 
           [[dependencies.puredevour]]
           modId="neoforge"
@@ -574,26 +896,15 @@ jobs:
           EOF
 
           cat > src/main/resources/pack.mcmeta << 'EOF'
-          {
-            "pack": {
-              "description": "puredevour resources",
-              "pack_format": 34
-            }
-          }
+          {"pack":{"description":"puredevour resources","pack_format":34}}
           EOF
 
           cat > src/main/resources/assets/puredevour/lang/zh_cn.json << 'EOF'
-          {
-            "key.puredevour.devour": "黑洞吞噬",
-            "key.categories.puredevour": "纯吞噬模组"
-          }
+          {"key.puredevour.devour":"黑洞吞噬","key.puredevour.rejuv":"反刍","key.categories.puredevour":"纯吞噬模组"}
           EOF
 
           cat > src/main/resources/assets/puredevour/lang/en_us.json << 'EOF'
-          {
-            "key.puredevour.devour": "Black Hole Devour",
-            "key.categories.puredevour": "Pure Devour"
-          }
+          {"key.puredevour.devour":"Black Hole Devour","key.puredevour.rejuv":"Rejuvenate","key.categories.puredevour":"Pure Devour"}
           EOF
 
           gradle build --no-daemon
