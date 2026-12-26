@@ -52,7 +52,7 @@ jobs:
               id 'java-library'
               id 'net.neoforged.moddev' version '2.0.78'
           }
-          version = '1.2.3'
+          version = '1.2.4'
           group = 'com.example.puredevour'
           base { archivesName = 'puredevour' }
           java.toolchain.languageVersion = JavaLanguageVersion.of(21)
@@ -75,7 +75,7 @@ jobs:
           @Mod(PureDevourMod.MODID)
           public class PureDevourMod {
               public static final String MODID = "puredevour";
-              public static final String VERSION = "1.2.3";
+              public static final String VERSION = "1.2.4";
               public PureDevourMod() {
                   System.out.println("[PureDevour] 模组已加载，版本 " + VERSION);
               }
@@ -154,7 +154,7 @@ jobs:
           @EventBusSubscriber(modid = PureDevourMod.MODID, bus = EventBusSubscriber.Bus.MOD)
           public class DevourNetwork {
               public record BlackHoleFx(double x, double y, double z, float radius) implements CustomPacketPayload {
-                  public static final Type<BlackHoleFx> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID, "black_hole_fx"));
+                  public static final CustomPacketPayload.Type<BlackHoleFx> TYPE = new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID, "black_hole_fx"));
                   public static final StreamCodec<RegistryFriendlyByteBuf, BlackHoleFx> STREAM_CODEC = StreamCodec.composite(
                       ByteBufCodecs.DOUBLE, BlackHoleFx::x,
                       ByteBufCodecs.DOUBLE, BlackHoleFx::y,
@@ -162,28 +162,27 @@ jobs:
                       ByteBufCodecs.FLOAT, BlackHoleFx::radius,
                       BlackHoleFx::new
                   );
-                  @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+                  @Override public CustomPacketPayload.Type<? extends CustomPacketPayload> type() { return TYPE; }
               }
               public record CastDevourPayload() implements CustomPacketPayload {
-                  public static final Type<CastDevourPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID, "cast_devour"));
+                  public static final CustomPacketPayload.Type<CastDevourPayload> TYPE = new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID, "cast_devour"));
                   public static final StreamCodec<RegistryFriendlyByteBuf, CastDevourPayload> STREAM_CODEC = StreamCodec.unit(new CastDevourPayload());
-                  @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+                  @Override public CustomPacketPayload.Type<? extends CustomPacketPayload> type() { return TYPE; }
               }
               public record RejuvCastPayload() implements CustomPacketPayload {
-                  public static final Type<RejuvCastPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID, "rejuv_cast"));
+                  public static final CustomPacketPayload.Type<RejuvCastPayload> TYPE = new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID, "rejuv_cast"));
                   public static final StreamCodec<RegistryFriendlyByteBuf, RejuvCastPayload> STREAM_CODEC = StreamCodec.unit(new RejuvCastPayload());
-                  @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+                  @Override public CustomPacketPayload.Type<? extends CustomPacketPayload> type() { return TYPE; }
               }
               public record MarkSyncPayload(int entityId, int level) implements CustomPacketPayload {
-                  public static final Type<MarkSyncPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID, "mark_sync"));
+                  public static final CustomPacketPayload.Type<MarkSyncPayload> TYPE = new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID, "mark_sync"));
                   public static final StreamCodec<RegistryFriendlyByteBuf, MarkSyncPayload> STREAM_CODEC = StreamCodec.composite(
                       ByteBufCodecs.VAR_INT, MarkSyncPayload::entityId,
                       ByteBufCodecs.VAR_INT, MarkSyncPayload::level,
                       MarkSyncPayload::new
                   );
-                  @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+                  @Override public CustomPacketPayload.Type<? extends CustomPacketPayload> type() { return TYPE; }
               }
-
               @SubscribeEvent
               public static void register(RegisterPayloadHandlersEvent event) {
                   PayloadRegistrar r = event.registrar("1");
@@ -598,15 +597,15 @@ jobs:
                   pose.pushPose();
                   pose.translate(e.getX() - cam.x, e.getY() - cam.y, e.getZ() - cam.z);
                   pose.mulPose(Axis.YP.rotationDegrees(-yaw));
-                  if ((mask & 1) != 0) drawSphere(pose, vc, size, 0.0F, h * 0.85F, 0.0F, r, g, b, a);
-                  if ((mask & 2) != 0) drawSphere(pose, vc, size * 0.8F, -w * 0.55F, h * 0.65F, 0.0F, r, g, b, a);
-                  if ((mask & 4) != 0) drawSphere(pose, vc, size * 0.8F, w * 0.55F, h * 0.65F, 0.0F, r, g, b, a);
-                  if ((mask & 8) != 0) drawSphere(pose, vc, size * 0.8F, -w * 0.25F, h * 0.20F, 0.0F, r, g, b, a);
-                  if ((mask & 16) != 0) drawSphere(pose, vc, size * 0.8F, w * 0.25F, h * 0.20F, 0.0F, r, g, b, a);
-                  if ((mask & 32) != 0) drawSphere(pose, vc, size * 0.9F, w * 0.30F, h * 0.55F, 0.0F, r, g, b, a);
+                  if ((mask & 1) != 0) drawGlowSphere(pose, vc, size, 0.0F, h * 0.85F, 0.0F, r, g, b, a);
+                  if ((mask & 2) != 0) drawGlowSphere(pose, vc, size * 0.8F, -w * 0.55F, h * 0.65F, 0.0F, r, g, b, a);
+                  if ((mask & 4) != 0) drawGlowSphere(pose, vc, size * 0.8F, w * 0.55F, h * 0.65F, 0.0F, r, g, b, a);
+                  if ((mask & 8) != 0) drawGlowSphere(pose, vc, size * 0.8F, -w * 0.25F, h * 0.20F, 0.0F, r, g, b, a);
+                  if ((mask & 16) != 0) drawGlowSphere(pose, vc, size * 0.8F, w * 0.25F, h * 0.20F, 0.0F, r, g, b, a);
+                  if ((mask & 32) != 0) drawGlowSphere(pose, vc, size * 0.9F, w * 0.30F, h * 0.55F, 0.0F, r, g, b, a);
                   pose.popPose();
               }
-              private static void drawSphere(PoseStack pose, VertexConsumer vc, float size, float dx, float dy, float dz, float r, float g, float b, float a) {
+              private static void drawGlowSphere(PoseStack pose, VertexConsumer vc, float size, float dx, float dy, float dz, float r, float g, float b, float a) {
                   pose.pushPose();
                   pose.translate(dx, dy, dz);
                   PoseStack.Pose p = pose.last();
@@ -628,10 +627,28 @@ jobs:
                   }
                   pose.popPose();
               }
+              private static void drawSphere(PoseStack pose, VertexConsumer vc, float radius, float r, float g, float b, float a) {
+                  PoseStack.Pose p = pose.last();
+                  for (int i = 0; i < SEG_V; i++) {
+                      float v0 = (float) i / SEG_V;
+                      float v1 = (float) (i + 1) / SEG_V;
+                      float phi0 = (float) (Math.PI * (v0 - 0.5));
+                      float phi1 = (float) (Math.PI * (v1 - 0.5));
+                      for (int j = 0; j < SEG_U; j++) {
+                          float u0 = (float) j / SEG_U;
+                          float u1 = (float) (j + 1) / SEG_U;
+                          float th0 = (float) (Math.PI * 2.0 * u0);
+                          float th1 = (float) (Math.PI * 2.0 * u1);
+                          vertex(vc, p, radius, phi0, th0, u0, v0, r, g, b, a);
+                          vertex(vc, p, radius, phi1, th0, u0, v1, r, g, b, a);
+                          vertex(vc, p, radius, phi1, th1, u1, v1, r, g, b, a);
+                          vertex(vc, p, radius, phi0, th1, u1, v0, r, g, b, a);
+                      }
+                  }
+              }
               private static void drawDistortionRings(PoseStack pose, VertexConsumer vc, double cx, double cy, double cz, float r, long now, float partial) {
                   float ang = (now % 3600L + partial) * 0.04F;
-                  pose.pushPose();
-                  pose.translate(cx, cy, cz);
+                  pose.pushPose();pose.translate(cx, cy, cz);
                   pose.pushPose();
                   pose.mulPose(Axis.YP.rotationDegrees(ang * 40.0F));
                   pose.mulPose(Axis.XP.rotationDegrees(30.0F));
@@ -698,7 +715,8 @@ jobs:
           import net.neoforged.api.distmarker.Dist;
           import net.neoforged.bus.api.SubscribeEvent;
           import net.neoforged.fml.common.EventBusSubscriber;
-          import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;import org.lwjgl.glfw.GLFW;
+          import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+          import org.lwjgl.glfw.GLFW;
           @EventBusSubscriber(modid = PureDevourMod.MODID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
           public class KeyBindings {
               public static final KeyMapping DEVOUR = new KeyMapping("key.puredevour.devour", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_E, "key.categories.puredevour");
@@ -739,7 +757,7 @@ jobs:
           license="MIT"
           [[mods]]
           modId="puredevour"
-          version="1.2.3"
+          version="1.2.4"
           displayName="Pure Devour"
           description='''黑洞吞噬与反刍技能：10格内自动锁定最近未锁定生物，14刻后吞噬；每吞噬10只+1生命上限，每50只+1反刍机会；反刍随机召唤1~3只曾经吞噬过的生物，其最大生命降低到70%~90%，缺失部位发出红或紫光；被反刍生物不攻击玩家和同类、攻击其他生物，每存活1分钟升1级最高3级，按等级复活并在最后复活生命上限减半；吞噬反刍生物60%成功；无冷却，目标可移动攻击，Boss免疫。'''
           [[dependencies.puredevour]]
