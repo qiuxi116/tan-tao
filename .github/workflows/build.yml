@@ -29,7 +29,6 @@ jobs:
           mkdir -p puredevour/src/main/java/com/example/puredevour/client
           mkdir -p puredevour/src/main/resources/META-INF
           mkdir -p puredevour/src/main/resources/assets/puredevour/lang
-
           cd puredevour
 
           cat > settings.gradle << 'EOF'
@@ -53,39 +52,25 @@ jobs:
               id 'java-library'
               id 'net.neoforged.moddev' version '2.0.78'
           }
-
           version = '1.2.3'
           group = 'com.example.puredevour'
           base { archivesName = 'puredevour' }
-
           java.toolchain.languageVersion = JavaLanguageVersion.of(21)
-
-          repositories {
-              mavenCentral()
-          }
-
+          repositories { mavenCentral() }
           neoForge {
               version = '21.1.268'
-              runs {
-                  client { client() }
-                  server { server() }
-              }
-              mods {
-                  puredevour { sourceSet sourceSets.main }
-              }
+              runs { client { client() } server { server() } }
+              mods { puredevour { sourceSet sourceSets.main } }
           }
           EOF
 
           cat > src/main/java/com/example/puredevour/PureDevourMod.java << 'EOF'
           package com.example.puredevour;
-
           import net.neoforged.fml.common.Mod;
-
           @Mod(PureDevourMod.MODID)
           public class PureDevourMod {
               public static final String MODID = "puredevour";
               public static final String VERSION = "1.2.3";
-
               public PureDevourMod() {
                   System.out.println("[PureDevour] 模组已加载，版本 " + VERSION);
               }
@@ -94,7 +79,6 @@ jobs:
 
           cat > src/main/java/com/example/puredevour/DevourCommands.java << 'EOF'
           package com.example.puredevour;
-
           import com.mojang.brigadier.arguments.IntegerArgumentType;
           import net.minecraft.commands.Commands;
           import net.minecraft.network.chat.Component;
@@ -102,7 +86,6 @@ jobs:
           import net.neoforged.bus.api.SubscribeEvent;
           import net.neoforged.fml.common.EventBusSubscriber;
           import net.neoforged.neoforge.event.RegisterCommandsEvent;
-
           @EventBusSubscriber(modid = PureDevourMod.MODID)
           public class DevourCommands {
               @SubscribeEvent
@@ -152,7 +135,6 @@ jobs:
 
           cat > src/main/java/com/example/puredevour/DevourNetwork.java << 'EOF'
           package com.example.puredevour;
-
           import net.minecraft.network.RegistryFriendlyByteBuf;
           import net.minecraft.network.codec.ByteBufCodecs;
           import net.minecraft.network.codec.StreamCodec;
@@ -167,7 +149,6 @@ jobs:
 
           @EventBusSubscriber(modid = PureDevourMod.MODID, bus = EventBusSubscriber.Bus.MOD)
           public class DevourNetwork {
-
               public record BlackHoleFx(double x, double y, double z, float radius) implements CustomPacketPayload {
                   public static final Type<BlackHoleFx> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID, "black_hole_fx"));
                   public static final StreamCodec<RegistryFriendlyByteBuf, BlackHoleFx> STREAM_CODEC = StreamCodec.composite(
@@ -179,19 +160,16 @@ jobs:
                   );
                   @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
               }
-
               public record CastDevourPayload() implements CustomPacketPayload {
                   public static final Type<CastDevourPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID, "cast_devour"));
                   public static final StreamCodec<RegistryFriendlyByteBuf, CastDevourPayload> STREAM_CODEC = StreamCodec.unit(new CastDevourPayload());
                   @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
               }
-
               public record RejuvCastPayload() implements CustomPacketPayload {
                   public static final Type<RejuvCastPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID, "rejuv_cast"));
                   public static final StreamCodec<RegistryFriendlyByteBuf, RejuvCastPayload> STREAM_CODEC = StreamCodec.unit(new RejuvCastPayload());
                   @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
               }
-
               public record MarkSyncPayload(int entityId, int level) implements CustomPacketPayload {
                   public static final Type<MarkSyncPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID, "mark_sync"));
                   public static final StreamCodec<RegistryFriendlyByteBuf, MarkSyncPayload> STREAM_CODEC = StreamCodec.composite(
@@ -215,7 +193,6 @@ jobs:
 
           cat > src/main/java/com/example/puredevour/DevourManager.java << 'EOF'
           package com.example.puredevour;
-
           import net.minecraft.core.registries.BuiltInRegistries;
           import net.minecraft.nbt.CompoundTag;
           import net.minecraft.nbt.ListTag;
@@ -239,7 +216,6 @@ jobs:
           import net.neoforged.neoforge.event.tick.ServerTickEvent;
           import net.neoforged.neoforge.network.PacketDistributor;
           import net.neoforged.neoforge.server.ServerLifecycleHooks;
-
           import java.util.ArrayList;
           import java.util.HashMap;
           import java.util.HashSet;
@@ -251,7 +227,6 @@ jobs:
 
           @EventBusSubscriber(modid = PureDevourMod.MODID)
           public class DevourManager {
-
               public static final int DEVOUR_TICK = 14;
               public static final double SEARCH_RADIUS = 10.0D;
               public static final double RADIUS_MULTIPLIER = 1.35D;
@@ -265,10 +240,7 @@ jobs:
                   final UUID playerId;
                   final UUID targetId;
                   int ticks;
-                  ActiveDevour(UUID p, UUID t) {
-                      playerId = p;
-                      targetId = t;
-                  }
+                  ActiveDevour(UUID p, UUID t) { playerId = p; targetId = t; }
               }
 
               private static class MarkData {
@@ -277,12 +249,7 @@ jobs:
                   int used;
                   float origMax;
                   boolean halved;
-
-                  MarkData(int lv, long st, float om) {
-                      level = lv;
-                      startTick = st;
-                      origMax = om;
-                  }
+                  MarkData(int lv, long st, float om) { level = lv; startTick = st; origMax = om; }
               }
 
               public static int level(ServerPlayer player) {
@@ -302,10 +269,7 @@ jobs:
               }
 
               private static void applyLevel(ServerPlayer p, int lv) {
-                  if (lv >= 5) {
-                      p.getAbilities().mayfly = true;
-                      p.onUpdateAbilities();
-                  }
+                  if (lv >= 5) { p.getAbilities().mayfly = true; p.onUpdateAbilities(); }
               }
 
               public static void addDevour(ServerPlayer player, int halfUnits) {
@@ -313,11 +277,9 @@ jobs:
                   CompoundTag d = player.getPersistentData();
                   int units = d.getInt("PD_HalfUnits") + halfUnits;
                   d.putInt("PD_HalfUnits", units);
-
                   int maxBonus = units / 20;
                   var attr = player.getAttribute(Attributes.MAX_HEALTH);
                   if (attr != null) attr.setBaseValue(20.0D + maxBonus);
-
                   int earned = units / 100;
                   int prev = d.getInt("PD_RejuvEarned");
                   if (earned > prev) {
@@ -355,10 +317,7 @@ jobs:
                   );
                   for (LivingEntity e : list) {
                       double d = player.distanceToSqr(e);
-                      if (d <= maxSq && d < bestD) {
-                          bestD = d;
-                          best = e;
-                      }
+                      if (d <= maxSq && d < bestD) { bestD = d; best = e; }
                   }
                   return best;
               }
@@ -419,11 +378,35 @@ jobs:
                       level.addFreshEntity(le);
                       MARKED.put(le.getUUID(), new MarkData(1, now, reduced));
                       syncMark(le, 1);
-                  }var ent = player.serverLevel().getEntity(ad.targetId);
+                  }
+              }
+
+              private static void syncMark(LivingEntity e, int lv) {
+                  PacketDistributor.sendToPlayersTrackingEntity(e, new DevourNetwork.MarkSyncPayload(e.getId(), lv));
+              }
+
+              private static LivingEntity findEntity(MinecraftServer server, UUID id) {
+                  for (ServerLevel l : server.getAllLevels()) {
+                      var e = l.getEntity(id);
+                      if (e instanceof LivingEntity le) return le;
+                  }
+                  return null;
+              }
+
+              @SubscribeEvent
+              public static void onServerTick(ServerTickEvent.Post event) {
+                  MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
+                  if (server == null) return;
+                  long now = server.overworld().getGameTime();
+
+                  Iterator<ActiveDevour> ait = ACTIVE.iterator();
+                  while (ait.hasNext()) {
+                      ActiveDevour ad = ait.next();
+                      ServerPlayer player = server.getPlayerList().getPlayer(ad.playerId);
+                      if (player == null || !player.isAlive()) { CLAIMED.remove(ad.targetId); ait.remove(); continue; }
+                      var ent = player.serverLevel().getEntity(ad.targetId);
                       if (!(ent instanceof LivingEntity target) || !target.isAlive() || target.distanceTo(player) > 28.0D) {
-                          CLAIMED.remove(ad.targetId);
-                          ait.remove();
-                          continue;
+                          CLAIMED.remove(ad.targetId); ait.remove(); continue;
                       }
                       if (++ad.ticks >= DEVOUR_TICK) {
                           recordEaten(player, target);
@@ -440,13 +423,14 @@ jobs:
                       }
                   }
 
-                  for (Map.Entry<UUID, MarkData> en : new ArrayList<>(MARKED.entrySet())) {
-                      LivingEntity e = findEntity(server, en.getKey());
-                      if (e == null || !e.isAlive()) {
-                          MARKED.remove(en.getKey());
-                          continue;
-                      }
-                      MarkData md = en.getValue();
+                  // 修复点：用常规 for 循环遍历 MARKED，避免 YAML 缩进截断时出现非法语法
+                  List<UUID> markedIds = new ArrayList<>(MARKED.keySet());
+                  for (UUID id : markedIds) {
+                      MarkData md = MARKED.get(id);
+                      if (md == null) continue;
+                      LivingEntity e = findEntity(server, id);
+                      if (e == null || !e.isAlive()) { MARKED.remove(id); continue; }
+
                       int newLv = Math.min(3, 1 + (int) ((now - md.startTick) / 1200L));
                       if (newLv != md.level) {
                           md.level = newLv;
@@ -465,10 +449,7 @@ jobs:
                               );
                               for (LivingEntity x : list) {
                                   double d = mob.distanceToSqr(x);
-                                  if (d < best) {
-                                      best = d;
-                                      cand = x;
-                                  }
+                                  if (d < best) { best = d; cand = x; }
                               }
                               mob.setTarget(cand);
                           }
@@ -511,9 +492,7 @@ jobs:
 
           cat > src/main/java/com/example/puredevour/client/ClientState.java << 'EOF'
           package com.example.puredevour.client;
-
           import net.minecraft.client.Minecraft;
-
           import java.util.ArrayList;
           import java.util.HashMap;
           import java.util.List;
@@ -524,30 +503,18 @@ jobs:
                   public double x, y, z;
                   public float radius;
                   public long start;
-                  Hole(double x, double y, double z, float r, long s) {
-                      this.x = x;
-                      this.y = y;
-                      this.z = z;
-                      this.radius = r;
-                      this.start = s;
-                  }
+                  Hole(double x, double y, double z, float r, long s) { this.x = x; this.y = y; this.z = z; this.radius = r; this.start = s; }
               }
-
               public static final List<Hole> HOLES = new ArrayList<>();
               public static final Map<Integer, Integer> MARKED = new HashMap<>();
-
               private ClientState() {}
-
               public static void addHole(double x, double y, double z, float r) {
                   Minecraft mc = Minecraft.getInstance();
                   if (mc.level != null) HOLES.add(new Hole(x, y, z, r, mc.level.getGameTime()));
               }
-
               public static void setMarked(int id, int lv) {
-                  if (lv <= 0) MARKED.remove(id);
-                  else MARKED.put(id, lv);
+                  if (lv <= 0) MARKED.remove(id); else MARKED.put(id, lv);
               }
-
               public static void cleanup(long now) {
                   HOLES.removeIf(h -> now - h.start >= 36);
               }
@@ -556,7 +523,6 @@ jobs:
 
           cat > src/main/java/com/example/puredevour/client/BlackHoleRenderer.java << 'EOF'
           package com.example.puredevour.client;
-
           import com.example.puredevour.PureDevourMod;
           import com.mojang.blaze3d.vertex.PoseStack;
           import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -576,7 +542,6 @@ jobs:
 
           @EventBusSubscriber(modid = PureDevourMod.MODID, value = Dist.CLIENT)
           public class BlackHoleRenderer {
-
               private static final ResourceLocation BLACK = ResourceLocation.withDefaultNamespace("textures/block/black_concrete.png");
               private static final ResourceLocation WHITE = ResourceLocation.withDefaultNamespace("textures/block/white_concrete.png");
               private static final int SEG_U = 24;
@@ -586,7 +551,6 @@ jobs:
               @SubscribeEvent
               public static void onRenderStage(RenderLevelStageEvent event) {
                   if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) return;
-
                   Minecraft mc = Minecraft.getInstance();
                   if (mc.level == null) return;
 
@@ -594,7 +558,6 @@ jobs:
                   long now = mc.level.getGameTime();
                   Vec3 cam = event.getCamera().getPosition();
                   PoseStack pose = event.getPoseStack();
-
                   MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
 
                   RenderType glowType = RenderType.entityTranslucent(WHITE);
@@ -603,7 +566,6 @@ jobs:
                       float t = (now - h.start) + partial;
                       if (t < 0 || t >= 36) continue;
                       float r = radiusAt(h.radius, t);
-
                       pose.pushPose();
                       pose.translate(h.x - cam.x, h.y - cam.y, h.z - cam.z);
                       drawSphere(pose, gv, r * 1.22F, 0.85F, 0.45F, 1.0F, 0.45F);
@@ -618,7 +580,6 @@ jobs:
                       float t = (now - h.start) + partial;
                       if (t < 0 || t >= 36) continue;
                       float r = radiusAt(h.radius, t);
-
                       pose.pushPose();
                       pose.translate(h.x - cam.x, h.y - cam.y, h.z - cam.z);
                       drawSphere(pose, sv, r, 1.0F, 1.0F, 1.0F, 1.0F);
@@ -632,7 +593,6 @@ jobs:
                       float t = (now - h.start) + partial;
                       if (t < 0 || t >= 36) continue;
                       float r = radiusAt(h.radius, t);
-
                       pose.pushPose();
                       pose.translate(h.x - cam.x, h.y - cam.y, h.z - cam.z);
                       drawSphere(pose, glv, r * 1.02F, 1.0F, 1.0F, 1.0F, 1.0F);
@@ -645,7 +605,6 @@ jobs:
                   for (var en : ClientState.MARKED.entrySet()) {
                       Entity e = mc.level.getEntity(en.getKey());
                       if (e == null) continue;
-
                       drawRejuvGlow(pose, mgv, e, cam, partial, en.getValue());
                   }
                   buffers.endBatch(markGlowType);
@@ -656,7 +615,6 @@ jobs:
                       float t = (now - h.start) + partial;
                       if (t < 0 || t >= 36) continue;
                       float r = radiusAt(h.radius, t);
-
                       drawDistortionRings(pose, lv, h.x - cam.x, h.y - cam.y, h.z - cam.z, r, now, partial);
                   }
                   buffers.endBatch(lineType);
@@ -664,22 +622,18 @@ jobs:
                   ClientState.cleanup(now);
               }
 
-              private static void drawRejuvGlow(PoseStack pose, VertexConsumer vc, Entity e, Vec3 cam,
-                                                float partial, int level) {
+              private static void drawRejuvGlow(PoseStack pose, VertexConsumer vc, Entity e, Vec3 cam, float partial, int level) {
                   float w = e.getBbWidth();
                   float h = e.getBbHeight();
                   float yaw = Mth.rotLerp(partial, e.yRotO, e.getYRot());
-
                   int hash = e.getId() * 1103515245 + 12345;
                   int mask = hash & 0x3F;
                   if (Integer.bitCount(mask) < 2) mask |= 0x03;
-
                   boolean purple = (hash & 0x40) != 0;
                   float r = purple ? 0.72F : 1.0F;
                   float g = purple ? 0.22F : 0.08F;
                   float b = purple ? 1.0F : 0.08F;
                   float a = 0.55F + 0.12F * level;
-
                   float size = Math.max(0.12F, w * 0.32F);
 
                   pose.pushPose();
@@ -696,9 +650,7 @@ jobs:
                   pose.popPose();
               }
 
-              private static void drawSphere(PoseStack pose, VertexConsumer vc, float size,
-                                             float dx, float dy, float dz,
-                                             float r, float g, float b, float a) {
+              private static void drawSphere(PoseStack pose, VertexConsumer vc, float size, float dx, float dy, float dz, float r, float g, float b, float a) {
                   pose.pushPose();
                   pose.translate(dx, dy, dz);
                   PoseStack.Pose p = pose.last();
@@ -721,42 +673,34 @@ jobs:
                   pose.popPose();
               }
 
-              private static void drawDistortionRings(PoseStack pose, VertexConsumer vc,
-                                                      double cx, double cy, double cz,
-                                                      float r, long now, float partial) {
+              private static void drawDistortionRings(PoseStack pose, VertexConsumer vc, double cx, double cy, double cz, float r, long now, float partial) {
                   float ang = (now % 3600L + partial) * 0.04F;
                   pose.pushPose();
                   pose.translate(cx, cy, cz);
-
                   pose.pushPose();
                   pose.mulPose(Axis.YP.rotationDegrees(ang * 40.0F));
                   pose.mulPose(Axis.XP.rotationDegrees(30.0F));
                   drawCircle(pose, vc, r * 1.18F, 0.85F, 0.45F, 1.0F, 0.75F, 32);
                   pose.popPose();
-
                   pose.pushPose();
                   pose.mulPose(Axis.YP.rotationDegrees(-ang * 30.0F));
                   pose.mulPose(Axis.ZP.rotationDegrees(45.0F));
                   drawCircle(pose, vc, r * 1.30F, 0.40F, 0.90F, 1.0F, 0.65F, 32);
                   pose.popPose();
-
                   pose.pushPose();
                   pose.mulPose(Axis.XP.rotationDegrees(ang * 50.0F));
                   pose.mulPose(Axis.YP.rotationDegrees(70.0F));
                   drawCircle(pose, vc, r * 1.42F, 0.85F, 0.45F, 1.0F, 0.55F, 32);
                   pose.popPose();
-
                   pose.pushPose();
                   pose.mulPose(Axis.ZP.rotationDegrees(ang * 35.0F));
                   pose.mulPose(Axis.XP.rotationDegrees(80.0F));
                   drawCircle(pose, vc, r * 1.54F, 0.40F, 0.90F, 1.0F, 0.45F, 32);
                   pose.popPose();
-
                   pose.popPose();
               }
 
-              private static void drawCircle(PoseStack pose, VertexConsumer vc, float radius,
-                                             float r, float g, float b, float a, int segments) {
+              private static void drawCircle(PoseStack pose, VertexConsumer vc, float radius, float r, float g, float b, float a, int segments) {
                   PoseStack.Pose p = pose.last();
                   for (int i = 0; i < segments; i++) {
                       float a0 = (float) (Math.PI * 2.0 * i / segments);
@@ -768,29 +712,20 @@ jobs:
                       lineVertex(vc, p, x0, y0, 0.0F, r, g, b, a);
                       lineVertex(vc, p, x1, y1, 0.0F, r, g, b, a);
                   }
-          }private static void lineVertex(VertexConsumer vc, PoseStack.Pose p,
-                                             float x, float y, float z,
-                                             float r, float g, float b, float a) {
-                  vc.addVertex(p, x, y, z)
-                      .setColor(r, g, b, a)
-                      .setNormal(p, 0.0F, 0.0F, 1.0F);
+              }
+
+              private static void lineVertex(VertexConsumer vc, PoseStack.Pose p, float x, float y, float z, float r, float g, float b, float a) {
+                  vc.addVertex(p, x, y, z).setColor(r, g, b, a).setNormal(p, 0.0F, 0.0F, 1.0F);
               }
 
               private static float radiusAt(float base, float t) {
                   if (t < 0 || t >= 36) return 0;
-                  if (t <= 14) {
-                      float p = t / 14F;
-                      return base * (1 - (1 - p) * (1 - p));
-                  }
+                  if (t <= 14) { float p = t / 14F; return base * (1 - (1 - p) * (1 - p)); }
                   if (t <= 16) return base;
-                  float q = (t - 16) / 20F;
-                  return base * (1 - q) * (1 - q);
+                  float q = (t - 16) / 20F; return base * (1 - q) * (1 - q);
               }
 
-              private static void vertex(VertexConsumer vc, PoseStack.Pose p,
-                                         float rad, float phi, float th,
-                                         float u, float v,
-                                         float r, float g, float b, float a) {
+              private static void vertex(VertexConsumer vc, PoseStack.Pose p, float rad, float phi, float th, float u, float v, float r, float g, float b, float a) {
                   float nx = (float) (Math.cos(phi) * Math.cos(th));
                   float ny = (float) Math.sin(phi);
                   float nz = (float) (Math.cos(phi) * Math.sin(th));
@@ -806,7 +741,6 @@ jobs:
 
           cat > src/main/java/com/example/puredevour/client/KeyBindings.java << 'EOF'
           package com.example.puredevour.client;
-
           import com.example.puredevour.PureDevourMod;
           import com.mojang.blaze3d.platform.InputConstants;
           import net.minecraft.client.KeyMapping;
@@ -815,23 +749,10 @@ jobs:
           import net.neoforged.fml.common.EventBusSubscriber;
           import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
           import org.lwjgl.glfw.GLFW;
-
           @EventBusSubscriber(modid = PureDevourMod.MODID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
           public class KeyBindings {
-              public static final KeyMapping DEVOUR = new KeyMapping(
-                  "key.puredevour.devour",
-                  InputConstants.Type.KEYSYM,
-                  GLFW.GLFW_KEY_E,
-                  "key.categories.puredevour"
-              );
-
-              public static final KeyMapping REJUV = new KeyMapping(
-                  "key.puredevour.rejuv",
-                  InputConstants.Type.KEYSYM,
-                  GLFW.GLFW_KEY_R,
-                  "key.categories.puredevour"
-              );
-
+              public static final KeyMapping DEVOUR = new KeyMapping("key.puredevour.devour", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_E, "key.categories.puredevour");
+              public static final KeyMapping REJUV = new KeyMapping("key.puredevour.rejuv", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_R, "key.categories.puredevour");
               @SubscribeEvent
               public static void onRegister(RegisterKeyMappingsEvent event) {
                   event.register(DEVOUR);
@@ -842,7 +763,6 @@ jobs:
 
           cat > src/main/java/com/example/puredevour/client/ClientEvents.java << 'EOF'
           package com.example.puredevour.client;
-
           import com.example.puredevour.DevourNetwork;
           import com.example.puredevour.PureDevourMod;
           import net.minecraft.client.Minecraft;
@@ -851,20 +771,14 @@ jobs:
           import net.neoforged.fml.common.EventBusSubscriber;
           import net.neoforged.neoforge.client.event.ClientTickEvent;
           import net.neoforged.neoforge.network.PacketDistributor;
-
           @EventBusSubscriber(modid = PureDevourMod.MODID, value = Dist.CLIENT)
           public class ClientEvents {
               @SubscribeEvent
               public static void onClientTick(ClientTickEvent.Post event) {
                   Minecraft mc = Minecraft.getInstance();
                   if (mc.player == null || mc.screen != null) return;
-
-                  while (KeyBindings.DEVOUR.consumeClick()) {
-                      PacketDistributor.sendToServer(new DevourNetwork.CastDevourPayload());
-                  }
-                  while (KeyBindings.REJUV.consumeClick()) {
-                      PacketDistributor.sendToServer(new DevourNetwork.RejuvCastPayload());
-                  }
+                  while (KeyBindings.DEVOUR.consumeClick()) PacketDistributor.sendToServer(new DevourNetwork.CastDevourPayload());
+                  while (KeyBindings.REJUV.consumeClick()) PacketDistributor.sendToServer(new DevourNetwork.RejuvCastPayload());
               }
           }
           EOF
@@ -873,20 +787,17 @@ jobs:
           modLoader="javafml"
           loaderVersion="[4,)"
           license="MIT"
-
           [[mods]]
           modId="puredevour"
           version="1.2.3"
           displayName="Pure Devour"
           description='''黑洞吞噬与反刍技能：10格内自动锁定最近未锁定生物，14刻后吞噬；每吞噬10只+1生命上限，每50只+1反刍机会；反刍随机召唤1~3只曾经吞噬过的生物，其最大生命降低到70%~90%，缺失部位发出红或紫光；被反刍生物不攻击玩家和同类、攻击其他生物，每存活1分钟升1级最高3级，按等级复活并在最后复活生命上限减半；吞噬反刍生物60%成功；无冷却，目标可移动攻击，Boss免疫。'''
-
           [[dependencies.puredevour]]
           modId="neoforge"
           type="required"
           versionRange="[21.1.2,)"
           ordering="NONE"
           side="BOTH"
-
           [[dependencies.puredevour]]
           modId="minecraft"
           type="required"
