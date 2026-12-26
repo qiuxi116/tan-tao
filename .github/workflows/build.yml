@@ -6,8 +6,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
@@ -120,6 +120,7 @@ jobs:
           EOF
           cat > src/main/java/com/example/puredevour/DevourTraits.java << 'EOF'
           package com.example.puredevour;
+          import net.minecraft.core.Holder;
           import net.minecraft.core.registries.BuiltInRegistries;
           import net.minecraft.nbt.CompoundTag;
           import net.minecraft.network.chat.Component;
@@ -223,8 +224,8 @@ jobs:
               List<String> cand=new ArrayList<>();for(String id:list)if(!has(p,id)&&!cand.contains(id))cand.add(id);
               if(cand.isEmpty())return;grantSingle(p,cand.get(p.getRandom().nextInt(cand.size())));
             }
-            private static void rem(Player p,Attribute a,String id){AttributeInstance i=p.getAttribute(a);if(i!=null)i.removeModifier(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID,"trait_"+id));}
-            private static void add(Player p,Attribute a,String id,double v,AttributeModifier.Operation o){AttributeInstance i=p.getAttribute(a);if(i!=null){ResourceLocation rl=ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID,"trait_"+id);i.removeModifier(rl);i.addTransientModifier(new AttributeModifier(rl,v,o));}}
+            private static void rem(Player p,Holder<Attribute> a,String id){AttributeInstance i=p.getAttribute(a);if(i!=null)i.removeModifier(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID,"trait_"+id));}
+            private static void add(Player p,Holder<Attribute> a,String id,double v,AttributeModifier.Operation o){AttributeInstance i=p.getAttribute(a);if(i!=null){ResourceLocation rl=ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID,"trait_"+id);i.removeModifier(rl);i.addTransientModifier(new AttributeModifier(rl,v,o));}}
             public static void syncAttributes(ServerPlayer p){
               rem(p,Attributes.ARMOR,"armor");rem(p,Attributes.ARMOR_TOUGHNESS,"toughness");rem(p,Attributes.KNOCKBACK_RESISTANCE,"kb");rem(p,Attributes.MOVEMENT_SPEED,"speed");rem(p,Attributes.ATTACK_DAMAGE,"damage");rem(p,Attributes.ATTACK_SPEED,"attack_speed");rem(p,Attributes.LUCK,"luck");rem(p,Attributes.MAX_HEALTH,"max_health");rem(p,Attributes.JUMP_STRENGTH,"jump");rem(p,Attributes.SAFE_FALL_DISTANCE,"safe_fall");rem(p,Attributes.FALL_DAMAGE_MULTIPLIER,"fall_mult");rem(p,Attributes.OXYGEN_BONUS,"oxygen");rem(p,Attributes.WATER_MOVEMENT_EFFICIENCY,"water_speed");rem(p,Attributes.BLOCK_BREAK_SPEED,"mining");rem(p,Attributes.ENTITY_INTERACTION_RANGE,"pickup");
               if(has(p,ARMOR)){add(p,Attributes.ARMOR,"armor",6,AttributeModifier.Operation.ADD_VALUE);add(p,Attributes.ARMOR_TOUGHNESS,"toughness",4,AttributeModifier.Operation.ADD_VALUE);}
@@ -308,7 +309,6 @@ jobs:
           import net.minecraft.world.entity.item.ItemEntity;
           import net.minecraft.world.entity.monster.Enemy;
           import net.minecraft.world.entity.player.Player;
-          import net.minecraft.world.entity.projectile.AbstractHurtingProjectile;
           import net.minecraft.world.entity.projectile.Projectile;
           import net.minecraft.world.entity.projectile.ProjectileUtil;
           import net.minecraft.world.entity.projectile.ShulkerBullet;
@@ -324,6 +324,7 @@ jobs:
           import net.neoforged.bus.api.SubscribeEvent;
           import net.neoforged.fml.common.EventBusSubscriber;
           import net.neoforged.neoforge.event.entity.living.LivingFallEvent;
+          import net.neoforged.neoforge.event.server.ServerStoppedEvent;
           import net.neoforged.neoforge.event.tick.ServerTickEvent;
           import net.neoforged.neoforge.network.PacketDistributor;
           import net.neoforged.neoforge.server.ServerLifecycleHooks;
@@ -396,8 +397,7 @@ jobs:
               CompoundTag e=new CompoundTag();e.putString("Type",type);e.putDouble("Amount",amount);e.putDouble("NX",n.x);e.putDouble("NY",n.y);e.putDouble("NZ",n.z);list.add(e);d.put("PD_StoredDamages",list);
             }
             private static void teleportWormhole(ServerLevel l,Entity e,double x,double y,double z){
-              double ox=e.getX(),oy=e.getY(),oz=e.getZ();
-              for(int i=0;i<24;i++){double a=l.random.nextDouble()*Math.PI*2,r=l.random.nextDouble()*0.8D;
+              double ox=e.getX(),oy=e.getY(),oz=e.getZ();for(int i=0;i<24;i++){double a=l.random.nextDouble()*Math.PI*2,r=l.random.nextDouble()*0.8D;
                 l.sendParticles(ParticleTypes.PORTAL,ox+Math.cos(a)*r,oy+l.random.nextDouble()*1.5D,oz+Math.sin(a)*r,1,0,0,0,0.05);
                 l.sendParticles(ParticleTypes.PORTAL,x+Math.cos(a)*r,y+l.random.nextDouble()*1.5D,z+Math.sin(a)*r,1,0,0,0,0.05);}
               l.playSound(null,ox,oy,oz,SoundEvents.ENDERMAN_TELEPORT,SoundSource.PLAYERS,1F,1F);
@@ -426,9 +426,9 @@ jobs:
                 ent.setUUID(UUID.randomUUID());ent.setPos(sx,sy,sz);
                 double speed=en.getDouble("Speed");if(speed<0.5D)speed=1.2D;
                 ent.setDeltaMovement(look.scale(speed));
-                if(ent instanceof AbstractHurtingProjectile hp){hp.xPower=look.x*0.1D;hp.yPower=look.y*0.1D;hp.zPower=look.z*0.1D;}
                 if(ent instanceof Projectile pr){pr.setOwner(p);pr.hasImpulse=true;}
-                l.addFreshEntity(ent);}
+                l.addFreshEntity(ent);
+              }
               d.remove("PD_StoredProjectiles");
             }
             public static void releaseStoredDamages(ServerPlayer p){
@@ -438,7 +438,7 @@ jobs:
               PacketDistributor.sendToPlayersTrackingEntityAndSelf(p,new DevourNetwork.BlackHoleFx(sx,sy,sz,0.5F,0.18F,(float)look.x,(float)look.y,(float)look.z));
               l.playSound(null,sx,sy,sz,SoundEvents.EVOKER_CAST_SPELL,SoundSource.PLAYERS,1F,1.2F);
               Vec3 st=p.getEyePosition(),end=st.add(look.scale(12D));AABB box=p.getBoundingBox().expandTowards(look.scale(12D)).inflate(1D);
-              EntityHitResult hit=ProjectileUtil.getEntityHitResult(l,p,st,end,box,e->e instanceof LivingEntity&&e!=p&&e.isAlive(),144D);
+              EntityHitResult hit=ProjectileUtil.getEntityHitResult(l,p,st,end,box,e->e instanceof LivingEntity&&e!=p&&e.isAlive(),144F);
               if(hit==null||!(hit.getEntity() instanceof LivingEntity target))return;
               for(int i=0;i<list.size();i++){
                 CompoundTag en=list.getCompound(i);String type=en.getString("Type");double amount=en.getDouble("Amount");
@@ -596,8 +596,7 @@ jobs:
               Minecraft mc=Minecraft.getInstance();if(mc.level==null)return;
               List<ClientBlackHoles.Hole> holes=ClientBlackHoles.all();if(holes.isEmpty())return;
               float partial=event.getPartialTick().getGameTimeDeltaPartialTick(false);long gameTime=mc.level.getGameTime();
-              Vec3 cam=event.getCamera().getPosition();PoseStack pose=event.getPoseStack();
-              MultiBufferSource.BufferSource buffers=mc.renderBuffers().bufferSource();
+              Vec3 cam=event.getCamera().getPosition();PoseStack pose=event.getPoseStack();MultiBufferSource.BufferSource buffers=mc.renderBuffers().bufferSource();
               RenderType solid=RenderType.entitySolid(TEX),glint=RenderType.entityGlint();
               for(ClientBlackHoles.Hole h:holes){
                 float t=(gameTime-h.startTick)+partial,r=h.radiusAt(t);if(r<=0)continue;
