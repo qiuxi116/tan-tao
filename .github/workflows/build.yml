@@ -52,7 +52,7 @@ jobs:
               id 'java-library'
               id 'net.neoforged.moddev' version '2.0.78'
           }
-          version = '1.1.14'
+          version = '1.1.18'
           group = 'com.example.puredevour'
           base { archivesName = 'puredevour' }
           java.toolchain.languageVersion = JavaLanguageVersion.of(21)
@@ -75,7 +75,7 @@ jobs:
           @Mod(PureDevourMod.MODID)
           public class PureDevourMod {
               public static final String MODID = "puredevour";
-              public static final String VERSION = "1.1.14";
+              public static final String VERSION = "1.1.18";
               public PureDevourMod() {
                   System.out.println("[PureDevour] 模组已加载，版本 " + VERSION);
               }
@@ -126,7 +126,7 @@ jobs:
           import net.neoforged.neoforge.network.registration.PayloadRegistrar;
           @EventBusSubscriber(modid = PureDevourMod.MODID, bus = EventBusSubscriber.Bus.MOD)
           public class DevourNetwork {
-              public record BlackHoleFx(double x, double y, double z, float radius) implements CustomPacketPayload {
+              public record BlackHoleFx(double x, double y, double z, float radius, float flat, float nx, float ny, float nz) implements CustomPacketPayload {
                   public static final CustomPacketPayload.Type<BlackHoleFx> TYPE =
                       new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID, "black_hole_fx"));
                   public static final StreamCodec<RegistryFriendlyByteBuf, BlackHoleFx> STREAM_CODEC = StreamCodec.composite(
@@ -134,6 +134,10 @@ jobs:
                       ByteBufCodecs.DOUBLE, BlackHoleFx::y,
                       ByteBufCodecs.DOUBLE, BlackHoleFx::z,
                       ByteBufCodecs.FLOAT, BlackHoleFx::radius,
+                      ByteBufCodecs.FLOAT, BlackHoleFx::flat,
+                      ByteBufCodecs.FLOAT, BlackHoleFx::nx,
+                      ByteBufCodecs.FLOAT, BlackHoleFx::ny,
+                      ByteBufCodecs.FLOAT, BlackHoleFx::nz,
                       BlackHoleFx::new
                   );
                   @Override public CustomPacketPayload.Type<? extends CustomPacketPayload> type() { return TYPE; }
@@ -145,13 +149,22 @@ jobs:
                       StreamCodec.unit(new ToggleAutoPayload());
                   @Override public CustomPacketPayload.Type<? extends CustomPacketPayload> type() { return TYPE; }
               }
+              public record ReleasePayload() implements CustomPacketPayload {
+                  public static final CustomPacketPayload.Type<ReleasePayload> TYPE =
+                      new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(PureDevourMod.MODID, "release_remote"));
+                  public static final StreamCodec<RegistryFriendlyByteBuf, ReleasePayload> STREAM_CODEC =
+                      StreamCodec.unit(new ReleasePayload());
+                  @Override public CustomPacketPayload.Type<? extends CustomPacketPayload> type() { return TYPE; }
+              }
               @SubscribeEvent
               public static void register(RegisterPayloadHandlersEvent event) {
                   PayloadRegistrar r = event.registrar("1");
                   r.playToClient(BlackHoleFx.TYPE, BlackHoleFx.STREAM_CODEC,
-                      (p, c) -> c.enqueueWork(() -> com.example.puredevour.client.ClientBlackHoles.add(p.x(), p.y(), p.z(), p.radius())));
+                      (p, c) -> c.enqueueWork(() -> com.example.puredevour.client.ClientBlackHoles.add(p.x(), p.y(), p.z(), p.radius(), p.flat(), p.nx(), p.ny(), p.nz())));
                   r.playToServer(ToggleAutoPayload.TYPE, ToggleAutoPayload.STREAM_CODEC,
                       (p, c) -> c.enqueueWork(() -> { if (c.player() instanceof ServerPlayer sp) DevourManager.toggleAuto(sp); }));
+                  r.playToServer(ReleasePayload.TYPE, ReleasePayload.STREAM_CODEC,
+                      (p, c) -> c.enqueueWork(() -> { if (c.player() instanceof ServerPlayer sp) DevourManager.releaseStoredProjectiles(sp); }));
               }
           }
           EOF
@@ -284,8 +297,7 @@ jobs:
                   }
                   CompoundTag counts = data.getCompound("PD_TraitCounts");
                   int c = counts.getInt(id) + 1;
-                  if (c >= 10) {
-                      counts.remove(id);
+                  if (c >= 10) {counts.remove(id);
                       data.put("PD_TraitCounts", counts);
                       if (unlock(player, id)) {
                           player.displayClientMessage(Component.literal("吞噬获得稀有特性: " + displayName(id)), false);
@@ -298,7 +310,8 @@ jobs:
                   }
               }
 
-              public static void grantFor(ServerPlayer player, LivingEntity target) {ResourceLocation key = BuiltInRegistries.ENTITY_TYPE.getKey(target.getType());
+              public static void grantFor(ServerPlayer player, LivingEntity target) {
+                  ResourceLocation key = BuiltInRegistries.ENTITY_TYPE.getKey(target.getType());
                   if (key == null) return;
                   String path = key.getPath();
                   String full = key.toString().toLowerCase();
@@ -446,7 +459,25 @@ jobs:
               public static void onIncomingDamage(LivingIncomingDamageEvent event) {
                   if (!(event.getEntity() instanceof Player player)) return;
                   var src = event.getSource();
-                  if (has(player, FIRE_IMMUNE) && (src.is(DamageTypeTags.IS_FIRE) || src.is(DamageTypeTags.IS_HOT_FLOOR))) {
+
+                  if (player.getPersistentData().getBoolean("PD_AutoDevour")) {
+                      if (src.is(DamageTypeTags.IS_EXPLOSION)) {
+                          DevourManager.absorbDamage(player, "explosion", event.getAmount(), src);
+                          event.setCanceled(true);
+                          return;
+                      }
+                      boolean magic = src.is(DamageTypeTags.WITCH_RESISTANT_TO)
+                          || src.is(DamageTypes.MAGIC)
+                          || src.is(DamageTypes.INDIRECT_MAGIC)
+                          || src.is(DamageTypes.THORNS);
+                      if (magic) {
+                          DevourManager.absorbDamage(player, "magic", event.getAmount(), src);
+                          event.setCanceled(true);
+                          return;
+                      }
+                  }
+
+                  if (has(player, FIRE_IMMUNE) && src.is(DamageTypeTags.IS_FIRE)) {
                       event.setCanceled(true);
                       player.clearFire();
                       return;
@@ -482,14 +513,23 @@ jobs:
           package com.example.puredevour;
           import net.minecraft.core.BlockPos;
           import net.minecraft.core.Direction;
+          import net.minecraft.core.particles.ParticleTypes;
           import net.minecraft.core.registries.BuiltInRegistries;
           import net.minecraft.nbt.CompoundTag;
+          import net.minecraft.nbt.ListTag;
+          import net.minecraft.nbt.Tag;
           import net.minecraft.network.chat.Component;
           import net.minecraft.resources.ResourceKey;
           import net.minecraft.resources.ResourceLocation;
           import net.minecraft.server.MinecraftServer;
           import net.minecraft.server.level.ServerLevel;
           import net.minecraft.server.level.ServerPlayer;
+          import net.minecraft.sounds.SoundEvents;
+          import net.minecraft.sounds.SoundSource;
+          import net.minecraft.world.effect.MobEffectInstance;
+          import net.minecraft.world.entity.Entity;
+          import net.minecraft.world.entity.EntitySpawnReason;
+          import net.minecraft.world.entity.EntityType;
           import net.minecraft.world.entity.EquipmentSlot;
           import net.minecraft.world.entity.LivingEntity;
           import net.minecraft.world.entity.Mob;
@@ -502,14 +542,21 @@ jobs:
           import net.minecraft.world.entity.item.ItemEntity;
           import net.minecraft.world.entity.monster.Enemy;
           import net.minecraft.world.entity.player.Player;
+          import net.minecraft.world.entity.projectile.Projectile;
+          import net.minecraft.world.entity.projectile.ProjectileUtil;
+          import net.minecraft.world.entity.projectile.ShulkerBullet;
           import net.minecraft.world.item.ItemStack;
           import net.minecraft.world.item.Rarity;
           import net.minecraft.world.level.Level;
           import net.minecraft.world.level.block.Blocks;
           import net.minecraft.world.level.block.state.BlockState;
+          import net.minecraft.world.level.levelgen.Heightmap;
+          import net.minecraft.world.phys.AABB;
+          import net.minecraft.world.phys.EntityHitResult;
           import net.minecraft.world.phys.Vec3;
           import net.neoforged.bus.api.SubscribeEvent;
           import net.neoforged.fml.common.EventBusSubscriber;
+          import net.neoforged.neoforge.event.entity.living.LivingFallEvent;
           import net.neoforged.neoforge.event.tick.ServerTickEvent;
           import net.neoforged.neoforge.network.PacketDistributor;
           import net.neoforged.neoforge.server.ServerLifecycleHooks;
@@ -530,12 +577,16 @@ jobs:
               public static final int MAX_LEVEL = 20;
               private static final int MAX_DEVOUR_START_PER_TICK = 8;
               private static final int MAX_ITEM_START_PER_TICK = 2;
+              private static final int MAX_PROJECTILE_START_PER_TICK = 8;
+              private static final int MAX_STORED_PROJECTILES = 128;
+              private static final int MAX_STORED_DAMAGES = 64;
 
               private static final List<ActiveDevour> ACTIVE = new ArrayList<>();
               private static final List<ActiveItem> ACTIVE_ITEMS = new ArrayList<>();
               private static final List<ActiveBlock> ACTIVE_BLOCKS = new ArrayList<>();
               private static final Set<UUID> CLAIMED = new HashSet<>();
               private static final Set<Long> CLAIMED_BLOCKS = new HashSet<>();
+              private static final Set<UUID> CLAIMED_PROJECTILES = new HashSet<>();
 
               private static class ActiveDevour {
                   final UUID playerId; final UUID targetId; final double lockX, lockY, lockZ; int ticks;
@@ -546,7 +597,8 @@ jobs:
                   ActiveItem(UUID p, UUID i, Vec3 pos) { playerId = p; itemId = i; lockX = pos.x; lockY = pos.y; lockZ = pos.z; }
               }
               private static class ActiveBlock {
-                  final UUID playerId; final ResourceKey<Level> dim; final BlockPos pos; int ticks;ActiveBlock(UUID p, ResourceKey<Level> d, BlockPos b) { playerId = p; dim = d; pos = b; }
+                  final UUID playerId; final ResourceKey<Level> dim; final BlockPos pos; int ticks;
+                  ActiveBlock(UUID p, ResourceKey<Level> d, BlockPos b) { playerId = p; dim = d; pos = b; }
               }
 
               public static int level(ServerPlayer player) {
@@ -644,7 +696,7 @@ jobs:
                   double h = target.getBbHeight();
                   float radius = (float) (0.5D * Math.sqrt(2.0D * w * w + h * h) * RADIUS_MULTIPLIER);
                   PacketDistributor.sendToPlayersTrackingEntity(target,
-                      new DevourNetwork.BlackHoleFx(target.getX(), target.getY() + h * 0.5D, target.getZ(), radius));
+                      new DevourNetwork.BlackHoleFx(target.getX(), target.getY() + h * 0.5D, target.getZ(), radius, 1.0F, 0.0F, 1.0F, 0.0F));
                   CLAIMED.add(target.getUUID());
                   ACTIVE.add(new ActiveDevour(player.getUUID(), target.getUUID(), target.position()));
               }
@@ -654,7 +706,7 @@ jobs:
                   if (isRareItem(item.getItem())) return false;
                   CLAIMED.add(item.getUUID());
                   PacketDistributor.sendToPlayersTrackingEntityAndSelf(player,
-                      new DevourNetwork.BlackHoleFx(item.getX(), item.getY() + 0.2D, item.getZ(), 0.6F));
+                      new DevourNetwork.BlackHoleFx(item.getX(), item.getY() + 0.2D, item.getZ(), 0.6F, 1.0F, 0.0F, 1.0F, 0.0F));
                   ACTIVE_ITEMS.add(new ActiveItem(player.getUUID(), item.getUUID(), item.position()));
                   return true;
               }
@@ -674,9 +726,197 @@ jobs:
                   double cy = pos.getY() + 0.5D;
                   double cz = pos.getZ() + 0.5D;
                   PacketDistributor.sendToPlayersTrackingEntityAndSelf(player,
-                      new DevourNetwork.BlackHoleFx(cx, cy, cz, 0.8F));
+                      new DevourNetwork.BlackHoleFx(cx, cy, cz, 0.8F, 1.0F, 0.0F, 1.0F, 0.0F));
                   ACTIVE_BLOCKS.add(new ActiveBlock(player.getUUID(), level.dimension(), pos));
                   return true;
+              }
+
+              private static boolean isIncomingProjectile(ServerPlayer player, Projectile proj) {
+                  if (proj.getOwner() == player) return false;
+                  Vec3 toPlayer = player.position().add(0.0D, player.getBbHeight() * 0.5D, 0.0D).subtract(proj.position());
+                  Vec3 vel = proj.getDeltaMovement();
+                  return vel.lengthSqr() > 0.0001D && vel.dot(toPlayer) > 0.0D;
+              }
+
+              private static void storeProjectile(ServerPlayer player, Projectile proj) {
+                  ResourceLocation key = BuiltInRegistries.ENTITY_TYPE.getKey(proj.getType());
+                  if (key == null) return;
+                  CompoundTag d = player.getPersistentData();
+                  ListTag list = d.getList("PD_StoredProjectiles", Tag.TAG_COMPOUND);
+                  if (list.size() >= MAX_STORED_PROJECTILES) return;
+
+                  CompoundTag entry = new CompoundTag();
+                  entry.putString("Type", key.toString());
+                  double speed = proj.getDeltaMovement().length();
+                  entry.putDouble("Speed", speed);
+                  CompoundTag entTag = new CompoundTag();
+                  proj.saveWithoutId(entTag);
+                  entry.put("Entity", entTag);
+                  list.add(entry);
+                  d.put("PD_StoredProjectiles", list);
+              }
+
+              private static boolean startProjectile(ServerPlayer player, Projectile proj) {
+                  UUID id = proj.getUUID();
+                  if (CLAIMED_PROJECTILES.contains(id)) return false;
+                  if (!isIncomingProjectile(player, proj)) return false;
+
+                  CLAIMED_PROJECTILES.add(id);
+                  storeProjectile(player, proj);
+                  PacketDistributor.sendToPlayersTrackingEntityAndSelf(player,
+                      new DevourNetwork.BlackHoleFx(proj.getX(), proj.getY(), proj.getZ(), 0.8F, 0.25F, 0.0F, 1.0F, 0.0F));
+                  proj.discard();
+                  return true;
+              }
+
+              public static void absorbDamage(ServerPlayer player, String type, float amount, net.minecraft.world.damagesource.DamageSource src) {
+                  if (player == null || amount <= 0.0F) return;
+                  Vec3 normal = new Vec3(0.0D, 1.0D, 0.0D);
+                  Entity source = src.getDirectEntity() != null ? src.getDirectEntity() : src.getEntity();
+                  if (source != null) {
+                      Vec3 diff = source.position().subtract(player.position());
+                      if (diff.lengthSqr() > 0.0001D) normal = diff.normalize();
+                  } else {
+                      normal = player.getLookAngle().scale(-1.0D).normalize();
+                  }
+
+                  double hx = player.getX() - normal.x * 0.6D;
+                  double hy = player.getY() + player.getBbHeight() * 0.5D - normal.y * 0.6D;
+                  double hz = player.getZ() - normal.z * 0.6D;
+                  PacketDistributor.sendToPlayersTrackingEntityAndSelf(player,
+                      new DevourNetwork.BlackHoleFx(hx, hy, hz, 0.9F, 0.18F, (float) normal.x, (float) normal.y, (float) normal.z));
+                  player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
+                      SoundEvents.EVOKER_PREPARE_ATTACK, SoundSource.PLAYERS, 0.8F, 1.0F);
+
+                  CompoundTag d = player.getPersistentData();
+                  ListTag list = d.getList("PD_StoredDamages", Tag.TAG_COMPOUND);
+                  if (list.size() >= MAX_STORED_DAMAGES) list.remove(0);
+                  CompoundTag entry = new CompoundTag();
+                  entry.putString("Type", type);
+                  entry.putDouble("Amount", amount);
+                  entry.putDouble("NX", normal.x);
+                  entry.putDouble("NY", normal.y);
+                  entry.putDouble("NZ", normal.z);
+                  list.add(entry);
+                  d.put("PD_StoredDamages", list);
+              }
+
+              private static void teleportWithWormhole(ServerLevel level, Entity entity, double x, double y, double z) {
+                  double ox = entity.getX(), oy = entity.getY(), oz = entity.getZ();
+                  for (int i = 0; i < 24; i++) {
+                      double a = level.random.nextDouble() * Math.PI * 2.0D;
+                      double r = level.random.nextDouble() * 0.8D;
+                      level.sendParticles(ParticleTypes.PORTAL, ox + Math.cos(a) * r, oy + level.random.nextDouble() * 1.5D, oz + Math.sin(a) * r, 1, 0, 0, 0, 0.05);
+                      level.sendParticles(ParticleTypes.PORTAL, x + Math.cos(a) * r, y + level.random.nextDouble() * 1.5D, z + Math.sin(a) * r, 1, 0, 0, 0, 0.05);
+                  }
+                  level.playSound(null, ox, oy, oz, SoundEvents.ENDERMAN_TELEPORT, SoundSource.PLAYERS, 1.0F, 1.0F);
+                  if (entity instanceof ServerPlayer sp) {
+                      sp.teleportTo(level, x, y, z, sp.getYRot(), sp.getXRot());
+                  } else {
+                      entity.teleportTo(x, y, z);
+                  }
+                  level.playSound(null, x, y, z, SoundEvents.ENDERMAN_TELEPORT, SoundSource.PLAYERS, 1.0F, 1.0F);
+              }
+
+              public static void releaseStoredProjectiles(ServerPlayer player) {
+                  CompoundTag d = player.getPersistentData();
+                  ListTag projList = d.getList("PD_StoredProjectiles", Tag.TAG_COMPOUND);
+                  ListTag dmgList = d.getList("PD_StoredDamages", Tag.TAG_COMPOUND);
+                  if (projList.isEmpty() && dmgList.isEmpty()) return;
+
+                  ServerLevel level = player.serverLevel();
+                  Vec3 look = player.getLookAngle();
+                  if (look.lengthSqr() < 0.0001D) return;
+                  look = look.normalize();
+
+                  double sx = player.getX() + look.x * 1.5D;
+                  double sy = player.getY() + player.getBbHeight() * 0.75D;
+                  double sz = player.getZ() + look.z * 1.5D;
+
+                  PacketDistributor.sendToPlayersTrackingEntityAndSelf(player,
+                      new DevourNetwork.BlackHoleFx(sx, sy, sz, 0.5F, 0.18F, (float) look.x, (float) look.y, (float) look.z));
+                  level.playSound(null, sx, sy, sz, SoundEvents.EVOKER_CAST_SPELL, SoundSource.PLAYERS, 1.0F, 1.2F);
+
+                  if (!projList.isEmpty()) {
+                      Entity targetForShulker = null;
+                      List<LivingEntity> candidates = level.getEntitiesOfClass(
+                          LivingEntity.class,
+                          player.getBoundingBox().inflate(32.0D).expandTowards(look.scale(32.0D)),
+                          e -> e != player && e.isAlive()
+                      );
+                      double bestDot = 0.0D;
+                      for (LivingEntity e : candidates) {
+                          Vec3 diff = e.position().subtract(player.position());
+                          double dist = diff.length();
+                          if (dist < 0.1D) continue;
+                          double dot = diff.normalize().dot(look);
+                          if (dot > 0.95D && dot > bestDot) {
+                              bestDot = dot;
+                              targetForShulker = e;
+                          }
+                      }
+
+                      for (int i = 0; i < projList.size(); i++) {
+                          CompoundTag entry = projList.getCompound(i);
+                          ResourceLocation rl = ResourceLocation.tryParse(entry.getString("Type"));
+                          if (rl == null) continue;
+                          EntityType<?> type = BuiltInRegistries.ENTITY_TYPE.get(rl);
+                          if (type == null) continue;
+                          Entity ent = type.create(level, EntitySpawnReason.TRIGGERED);
+                          if (ent == null) continue;
+                          CompoundTag entTag = entry.getCompound("Entity");
+                          ent.load(entTag);
+                          ent.setPos(sx, sy, sz);
+                          double speed = entry.getDouble("Speed");
+                          if (speed < 0.5D) speed = 1.2D;
+                          ent.setDeltaMovement(look.scale(speed));
+                          if (ent instanceof Projectile p) {
+                              p.setOwner(player);
+                              p.hasImpulse = true;
+                              if (p instanceof ShulkerBullet sb) {
+                                  if (targetForShulker != null) sb.setTarget(targetForShulker);
+                                  else { p.discard(); continue; }
+                              }
+                          }
+                          level.addFreshEntity(ent);
+                      }
+                      d.remove("PD_StoredProjectiles");
+                  }
+
+                  if (!dmgList.isEmpty()) {
+                      Vec3 start = player.getEyePosition();
+                      Vec3 end = start.add(look.scale(12.0D));
+                      AABB box = player.getBoundingBox().expandTowards(look.scale(12.0D)).inflate(1.0D);
+                      EntityHitResult hit = ProjectileUtil.getEntityHitResult(
+                          player, start, end, box,
+                          e -> e instanceof LivingEntity && e != player && e.isAlive(),
+                          12.0D * 12.0D
+                      );
+                      if (hit != null && hit.getEntity() instanceof LivingEntity target) {
+                          for (int i = 0; i < dmgList.size(); i++) {
+                              CompoundTag entry = dmgList.getCompound(i);
+                              String type = entry.getString("Type");
+                              double amount = entry.getDouble("Amount");if (type.equals("magic")) {
+                                  for (MobEffectInstance inst : player.getActiveEffects()) {
+                                      target.addEffect(new MobEffectInstance(inst));
+                                  }
+                                  target.hurt(player.damageSources().indirectMagic(player, player), (float) amount);
+                              } else if (type.equals("explosion")) {
+                                  level.sendParticles(ParticleTypes.EXPLOSION_EMITTER,
+                                      target.getX(), target.getY() + target.getBbHeight() * 0.5D, target.getZ(),
+                                      1, 0.0D, 0.0D, 0.0D, 0.0D);
+                                  level.playSound(null, target.getX(), target.getY(), target.getZ(),
+                                      SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.0F, 1.0F);
+                                  target.hurt(player.damageSources().explosion(null, player), (float) amount);
+                              } else if (type.equals("fall")) {
+                                  double highY = Math.max(target.getY() + 30.0D, 180.0D);
+                                  if (highY > level.getMaxBuildHeight() - 10) highY = level.getMaxBuildHeight() - 10;
+                                  teleportWithWormhole(level, target, target.getX(), highY, target.getZ());
+                              }
+                          }
+                          d.remove("PD_StoredDamages");
+                      }
+                  }
               }
 
               private static void lockTarget(LivingEntity target, ActiveDevour ad) {
@@ -703,6 +943,32 @@ jobs:
               }
 
               @SubscribeEvent
+              public static void onLivingFall(LivingFallEvent event) {
+                  if (!(event.getEntity() instanceof ServerPlayer player)) return;
+                  if (event.getDistance() < 3.0F) return;
+                  event.setCanceled(true);
+                  double fallAmount = event.getDistance() * 0.5D + Math.max(0.0D, event.getDistance() - 3.0D);
+                  player.resetFallDistance();
+                  PacketDistributor.sendToPlayersTrackingEntityAndSelf(player,
+                      new DevourNetwork.BlackHoleFx(player.getX(), player.getY() + 0.05D, player.getZ(), 1.5F, 0.12F, 0.0F, 1.0F, 0.0F));
+                  player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
+                      SoundEvents.EVOKER_PREPARE_ATTACK, SoundSource.PLAYERS, 0.8F, 0.6F);
+                  if (player.getPersistentData().getBoolean("PD_AutoDevour")) {
+                      CompoundTag d = player.getPersistentData();
+                      ListTag list = d.getList("PD_StoredDamages", Tag.TAG_COMPOUND);
+                      if (list.size() >= MAX_STORED_DAMAGES) list.remove(0);
+                      CompoundTag entry = new CompoundTag();
+                      entry.putString("Type", "fall");
+                      entry.putDouble("Amount", fallAmount);
+                      entry.putDouble("NX", 0.0D);
+                      entry.putDouble("NY", 1.0D);
+                      entry.putDouble("NZ", 0.0D);
+                      list.add(entry);
+                      d.put("PD_StoredDamages", list);
+                  }
+              }
+
+              @SubscribeEvent
               public static void onServerTick(ServerTickEvent.Post event) {
                   MinecraftServer server = ServerLifecycleHooks.getCurrentServer();
                   if (server == null) return;
@@ -723,6 +989,29 @@ jobs:
                               if (Math.abs(attr.getBaseValue() - expected) > 0.01D) attr.setBaseValue(expected);
                           }
                           DevourTraits.syncAttributes(p);
+                      }
+                  }
+
+                  for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+                      ServerLevel lvl = p.serverLevel();
+                      if (p.getY() < lvl.getMinBuildHeight() - 3.0D) {
+                          PacketDistributor.sendToPlayersTrackingEntityAndSelf(p,
+                              new DevourNetwork.BlackHoleFx(p.getX(), p.getY() - 0.5D, p.getZ(), 1.2F, 0.12F, 0.0F, 1.0F, 0.0F));
+                          BlockPos spawn = lvl.getSharedSpawnPos();
+                          BlockPos targetPos = null;
+                          for (int i = 0; i < 24; i++) {
+                              int rx = spawn.getX() + p.getRandom().nextInt(129) - 64;
+                              int rz = spawn.getZ() + p.getRandom().nextInt(129) - 64;
+                              int ry = lvl.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, rx, rz);
+                              if (ry > lvl.getMinBuildHeight() + 1) {
+                                  targetPos = new BlockPos(rx, ry, rz);
+                                  break;
+                              }
+                          }
+                          if (targetPos == null) targetPos = spawn;
+                          teleportWithWormhole(lvl, p, targetPos.getX() + 0.5D, targetPos.getY() + 1.0D, targetPos.getZ() + 0.5D);
+                          p.resetFallDistance();
+                          p.setDeltaMovement(Vec3.ZERO);
                       }
                   }
 
@@ -755,6 +1044,18 @@ jobs:
                       if (started >= MAX_DEVOUR_START_PER_TICK) break;
                       startDevour(player, e);
                       started++;
+                  }
+
+                  var projectiles = level.getEntitiesOfClass(
+                      Projectile.class,
+                      player.getBoundingBox().inflate(range),
+                      proj -> proj.isAlive() && !CLAIMED_PROJECTILES.contains(proj.getUUID())
+                          && proj.distanceToSqr(player) <= rangeSq && isIncomingProjectile(player, proj)
+                  );
+                  int startedProj = 0;
+                  for (Projectile proj : projectiles) {
+                      if (startedProj >= MAX_PROJECTILE_START_PER_TICK) break;
+                      if (startProjectile(player, proj)) startedProj++;
                   }
 
                   var items = level.getEntitiesOfClass(
@@ -795,7 +1096,8 @@ jobs:
                       addUnits(player, 100);
                       target.stopRiding(); target.ejectPassengers(); target.discard();
                       CLAIMED.remove(ad.targetId); it.remove();
-          }}
+                  }
+              }
 
               private static void updateActiveItems(MinecraftServer server) {
                   if (ACTIVE_ITEMS.isEmpty()) return;
@@ -879,8 +1181,11 @@ jobs:
               public static final int SHRINK_START = 10;
               public static final int TOTAL_TICKS = 24;
               public static final class Hole {
-                  public final double x, y, z; public final float radius; public final long startTick;
-                  Hole(double x, double y, double z, float radius, long startTick) { this.x = x; this.y = y; this.z = z; this.radius = radius; this.startTick = startTick; }
+                  public final double x, y, z; public final float radius, flat, nx, ny, nz; public final long startTick;
+                  Hole(double x, double y, double z, float radius, float flat, float nx, float ny, float nz, long startTick) {
+                      this.x = x; this.y = y; this.z = z; this.radius = radius; this.flat = flat;
+                      this.nx = nx; this.ny = ny; this.nz = nz; this.startTick = startTick;
+                  }
                   public float radiusAt(float t) {
                       if (t < 0.0F || t >= TOTAL_TICKS) return 0.0F;
                       if (t <= GROW_TICKS) { float p = t / (float) GROW_TICKS; float e = 1.0F - (1.0F - p) * (1.0F - p); return radius * e; }
@@ -892,9 +1197,9 @@ jobs:
               }
               private static final List<Hole> HOLES = new CopyOnWriteArrayList<>();
               private ClientBlackHoles() {}
-              public static void add(double x, double y, double z, float radius) {
+              public static void add(double x, double y, double z, float radius, float flat, float nx, float ny, float nz) {
                   Minecraft mc = Minecraft.getInstance();
-                  if (mc.level != null) HOLES.add(new Hole(x, y, z, radius, mc.level.getGameTime()));
+                  if (mc.level != null) HOLES.add(new Hole(x, y, z, radius, flat, nx, ny, nz, mc.level.getGameTime()));
               }
               public static List<Hole> all() { return HOLES; }
               public static void cleanup(long now) { HOLES.removeIf(h -> now - h.startTick >= TOTAL_TICKS); }
@@ -906,6 +1211,7 @@ jobs:
           import com.example.puredevour.PureDevourMod;
           import com.mojang.blaze3d.vertex.PoseStack;
           import com.mojang.blaze3d.vertex.VertexConsumer;
+          import com.mojang.math.Axis;
           import net.minecraft.client.Minecraft;
           import net.minecraft.client.renderer.MultiBufferSource;
           import net.minecraft.client.renderer.RenderType;
@@ -943,6 +1249,17 @@ jobs:
                       int segV = hole.radius < 1.0F ? 6 : 12;
                       pose.pushPose();
                       pose.translate(hole.x - cam.x, hole.y - cam.y, hole.z - cam.z);
+                      if (hole.flat < 0.95F) {
+                          if (Math.abs(hole.ny) > 0.95F) {
+                              pose.scale(1.0F, hole.flat, 1.0F);
+                          } else {
+                              float yaw = (float) Math.toDegrees(Math.atan2(hole.nx, hole.nz));
+                              float pitch = (float) Math.toDegrees(-Math.asin(Math.max(-1.0D, Math.min(1.0D, hole.ny))));
+                              pose.mulPose(Axis.YP.rotationDegrees(yaw));
+                              pose.mulPose(Axis.XP.rotationDegrees(pitch));
+                              pose.scale(1.0F, 1.0F, hole.flat);
+                          }
+                      }
                       drawSphere(pose, buffers.getBuffer(solid), r, segU, segV, 1.0F, 1.0F, 1.0F, 1.0F);
                       buffers.endBatch(solid);
                       drawSphere(pose, buffers.getBuffer(glint), r, segU, segV, 1.0F, 1.0F, 1.0F, 1.0F);
@@ -990,8 +1307,12 @@ jobs:
           @EventBusSubscriber(modid = PureDevourMod.MODID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
           public class KeyBindings {
               public static final KeyMapping DEVOUR = new KeyMapping("key.puredevour.devour", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_E, "key.categories.puredevour");
+              public static final KeyMapping RELEASE = new KeyMapping("key.puredevour.release", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_V, "key.categories.puredevour");
               @SubscribeEvent
-              public static void onRegister(RegisterKeyMappingsEvent event) { event.register(DEVOUR); }
+              public static void onRegister(RegisterKeyMappingsEvent event) {
+                  event.register(DEVOUR);
+                  event.register(RELEASE);
+              }
           }
           EOF
 
@@ -1012,6 +1333,7 @@ jobs:
                   Minecraft mc = Minecraft.getInstance();
                   if (mc.player == null || mc.screen != null) return;
                   while (KeyBindings.DEVOUR.consumeClick()) PacketDistributor.sendToServer(new DevourNetwork.ToggleAutoPayload());
+                  while (KeyBindings.RELEASE.consumeClick()) PacketDistributor.sendToServer(new DevourNetwork.ReleasePayload());
               }
           }
           EOF
@@ -1022,9 +1344,9 @@ jobs:
           license="MIT"
           [[mods]]
           modId="puredevour"
-          version="1.1.14"
+          version="1.1.18"
           displayName="Pure Devour"
-          description='''自动黑洞吞噬：优先敌对→中立→友善，只吞当前生命≤100生物；木石装备、铜矿铜制品、只带诅咒附魔物品可吞；煤矿煤炭与经验不吞；诅咒装备强制掉落并被吞；吞噬随机获得一种生物正面被动特性，稀有特性累计10次解锁；宠物不吞；100掉落物/10方块=1生物；每10等效生物+1心无上限。'''
+          description='''自动黑洞吞噬：优先敌对→中立→友善，只吞当前生命≤100生物；自动拦截抛射物与爆炸/魔法伤害并生成朝向伤害来源的扁平黑洞储存；V键在胸口前1.5格生成半径0.5格朝前扁平黑洞，释放储存抛射物并将魔法/爆炸/坠落伤害施加到前方12格准星生物；坠落在脚下生成扁平黑洞；掉入虚空自动虫洞传送回安全地面；木石装备、铜矿铜制品、只带诅咒附魔物品可吞；煤矿煤炭与经验不吞；诅咒装备强制掉落并被吞；吞噬随机获得一种生物正面被动特性，稀有特性累计10次解锁；宠物不吞；100掉落物/10方块=1生物；每10等效生物+1心无上限。'''
           [[dependencies.puredevour]]
           modId="neoforge"
           type="required"
@@ -1044,11 +1366,11 @@ jobs:
           EOF
 
           cat > src/main/resources/assets/puredevour/lang/zh_cn.json << 'EOF'
-          {"key.puredevour.devour":"自动黑洞吞噬","key.categories.puredevour":"纯吞噬模组"}
+          {"key.puredevour.devour":"自动黑洞吞噬","key.puredevour.release":"释放远程黑洞","key.categories.puredevour":"纯吞噬模组"}
           EOF
 
           cat > src/main/resources/assets/puredevour/lang/en_us.json << 'EOF'
-          {"key.puredevour.devour":"Auto Black Hole Devour","key.categories.puredevour":"Pure Devour"}
+          {"key.puredevour.devour":"Auto Black Hole Devour","key.puredevour.release":"Release Remote Black Hole","key.categories.puredevour":"Pure Devour"}
           EOF
 
           gradle build --no-daemon
