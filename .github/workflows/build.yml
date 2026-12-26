@@ -308,6 +308,7 @@ jobs:
           import net.minecraft.world.entity.item.ItemEntity;
           import net.minecraft.world.entity.monster.Enemy;
           import net.minecraft.world.entity.player.Player;
+          import net.minecraft.world.entity.projectile.AbstractHurtingProjectile;
           import net.minecraft.world.entity.projectile.Projectile;
           import net.minecraft.world.entity.projectile.ProjectileUtil;
           import net.minecraft.world.entity.projectile.ShulkerBullet;
@@ -349,8 +350,8 @@ jobs:
             private static int targetPriority(LivingEntity e){if(e instanceof Enemy||e instanceof EnderDragon||e instanceof WitherBoss)return 0;if(e instanceof Mob m&&m.getTarget() instanceof Player)return 0;if(e instanceof NeutralMob)return 1;return 2;}
             private static boolean isWoodOrStoneGear(String id){return (id.startsWith("wooden_")||id.startsWith("stone_"))&&(id.endsWith("_sword")||id.endsWith("_pickaxe")||id.endsWith("_axe")||id.endsWith("_shovel")||id.endsWith("_hoe")||id.endsWith("_helmet")||id.endsWith("_chestplate")||id.endsWith("_leggings")||id.endsWith("_boots"));}
             private static boolean isRareItem(ItemStack s){
-              if(s.isEmpty())return false;ResourceLocation k=BuiltInRegistries.ITEM.getKey(s.getItem());if(k==null)return false;String id=k.toString().toLowerCase();
-              if(isWoodOrStoneGear(id)||id.contains("copper")||DevourTraits.hasOnlyCurse(s))return false;
+              if(s.isEmpty())return false;ResourceLocation k=BuiltInRegistries.ITEM.getKey(s.getItem());if(k==null)return false;String id=k.toString().toLowerCase(),path=k.getPath().toLowerCase();
+              if(isWoodOrStoneGear(path)||id.contains("copper")||DevourTraits.hasOnlyCurse(s))return false;
               if(id.contains("coal"))return true;
               if(s.getRarity()!=Rarity.COMMON||s.isEnchanted()||s.isDamageableItem())return true;
               return id.contains("diamond")||id.contains("emerald")||id.contains("netherite")||id.contains("gold_ingot")||id.contains("iron_ingot")||id.contains("gold_block")||id.contains("iron_block")||id.contains("ancient_debris")||id.contains("nether_star")||id.contains("totem")||id.contains("beacon")||id.contains("dragon_egg")||id.contains("enchanted")||id.contains("elytra")||id.contains("shulker")||id.contains("spawn_egg")||id.contains("command_block")||id.contains("ender_pearl")||id.contains("end_crystal")||id.contains("trident")||id.contains("heavy_core")||id.contains("mace")||id.contains("smithing_template")||id.contains("recovery_compass")||id.contains("heart_of_the_sea")||id.contains("echo_shard")||id.contains("amethyst_shard");
@@ -379,6 +380,7 @@ jobs:
             }
             private static boolean startProjectile(ServerPlayer p,Projectile pr){
               UUID id=pr.getUUID();if(CLAIMED_PROJECTILES.contains(id)||!isIncomingProjectile(p,pr))return false;
+              if(p.getPersistentData().getList("PD_StoredProjectiles",Tag.TAG_COMPOUND).size()>=MAX_STORED_PROJECTILES)return false;
               CLAIMED_PROJECTILES.add(id);storeProjectile(p,pr);
               PacketDistributor.sendToPlayersTrackingEntityAndSelf(p,new DevourNetwork.BlackHoleFx(pr.getX(),pr.getY(),pr.getZ(),0.8F,0.25F,0F,1F,0F));
               pr.discard();return true;
@@ -416,16 +418,17 @@ jobs:
               for(int i=0;i<list.size();i++){
                 CompoundTag en=list.getCompound(i);ResourceLocation rl=ResourceLocation.tryParse(en.getString("Type"));if(rl==null)continue;
                 EntityType<?> type=BuiltInRegistries.ENTITY_TYPE.get(rl);if(type==null)continue;
-                Entity ent;
-                if(type==EntityType.SHULKER_BULLET){if(shulkerTarget==null)continue;ent=new ShulkerBullet(l,p,shulkerTarget,Direction.Axis.Y);}
+                Entity ent;boolean isBullet=type==EntityType.SHULKER_BULLET;
+                if(isBullet){if(shulkerTarget==null)continue;ent=new ShulkerBullet(l,p,shulkerTarget,Direction.Axis.Y);}
                 else ent=type.create(l);
                 if(ent==null)continue;
-                ent.load(en.getCompound("Entity"));ent.setPos(sx,sy,sz);
+                if(!isBullet)ent.load(en.getCompound("Entity"));
+                ent.setUUID(UUID.randomUUID());ent.setPos(sx,sy,sz);
                 double speed=en.getDouble("Speed");if(speed<0.5D)speed=1.2D;
                 ent.setDeltaMovement(look.scale(speed));
+                if(ent instanceof AbstractHurtingProjectile hp){hp.xPower=look.x*0.1D;hp.yPower=look.y*0.1D;hp.zPower=look.z*0.1D;}
                 if(ent instanceof Projectile pr){pr.setOwner(p);pr.hasImpulse=true;}
-                l.addFreshEntity(ent);
-              }
+                l.addFreshEntity(ent);}
               d.remove("PD_StoredProjectiles");
             }
             public static void releaseStoredDamages(ServerPlayer p){
@@ -441,7 +444,7 @@ jobs:
                 CompoundTag en=list.getCompound(i);String type=en.getString("Type");double amount=en.getDouble("Amount");
                 if(type.equals("magic")){for(MobEffectInstance inst:p.getActiveEffects())target.addEffect(new MobEffectInstance(inst));target.hurt(p.damageSources().indirectMagic(p,p),(float)amount);}
                 else if(type.equals("explosion")){l.sendParticles(ParticleTypes.EXPLOSION_EMITTER,target.getX(),target.getY()+target.getBbHeight()*0.5D,target.getZ(),1,0,0,0,0);l.playSound(null,target.getX(),target.getY(),target.getZ(),SoundEvents.GENERIC_EXPLODE,SoundSource.PLAYERS,1F,1F);target.hurt(p.damageSources().explosion(null,p),(float)amount);}
-                else if(type.equals("fall")){double highY=Math.max(target.getY()+30D,180D);if(highY>l.getMaxBuildHeight()-10)highY=l.getMaxBuildHeight()-10;teleportWormhole(l,target,target.getX(),highY,target.getZ());}
+                else if(type.equals("fall")){double cap=l.getMaxBuildHeight()-10D;double highY=Math.min(Math.max(target.getY()+30D,180D),cap);BlockPos bp=BlockPos.containing(target.getX(),highY,target.getZ());while(highY<cap&&!l.isEmptyBlock(bp)){highY+=1D;bp=bp.above();}if(!l.isEmptyBlock(bp)||!l.isEmptyBlock(bp.above()))continue;teleportWormhole(l,target,target.getX(),highY,target.getZ());}
               }
               d.remove("PD_StoredDamages");
             }
@@ -484,6 +487,8 @@ jobs:
               updateActiveDevours(srv);updateActiveItems(srv);updateActiveBlocks(srv);
               for(ServerPlayer p:srv.getPlayerList().getPlayers())if(p.getPersistentData().getBoolean("PD_AutoDevour"))autoDevour(p);
             }
+            @SubscribeEvent
+            public static void onServerStopped(ServerStoppedEvent event){ACTIVE.clear();ACTIVE_ITEMS.clear();ACTIVE_BLOCKS.clear();CLAIMED.clear();CLAIMED_PROJECTILES.clear();CLAIMED_BLOCKS.clear();}
             private static void autoDevour(ServerPlayer p){
               ServerLevel l=p.serverLevel();double range=SEARCH_RADIUS,rangeSq=range*range;
               var list=l.getEntitiesOfClass(LivingEntity.class,p.getBoundingBox().inflate(range),e->!(e instanceof Player)&&!CLAIMED.contains(e.getUUID())&&!isTamedPet(e)&&e.distanceToSqr(p)<=rangeSq&&canBeDevoured(e));
@@ -532,7 +537,7 @@ jobs:
               }
             }
             public static void addUnits(ServerPlayer p,int units){
-              if(p==null||units<=0)return;CompoundTag d=p.getPersistentData();int oldU=d.getInt("PD_Units"),newU=oldU+units;d.putInt("PD_Units",newU);
+              if(p==null||units<=0)return;CompoundTag d=p.getPersistentData();int oldU=d.getInt("PD_Units"),newU=(int)Math.min((long)oldU+units,Integer.MAX_VALUE);d.putInt("PD_Units",newU);
               int oldE=oldU/100,newE=newU/100;for(int i=oldE;i<newE;i++)restoreAfterDevour(p);
               if(newE/10>oldE/10){var attr=p.getAttribute(Attributes.MAX_HEALTH);if(attr!=null)attr.setBaseValue(20D+(newE/10)*2D);}
             }
@@ -546,6 +551,7 @@ jobs:
           cat > src/main/java/com/example/puredevour/client/ClientBlackHoles.java << 'EOF'
           package com.example.puredevour.client;
           import net.minecraft.client.Minecraft;
+          import net.minecraft.client.multiplayer.ClientLevel;
           import java.util.List;
           import java.util.concurrent.CopyOnWriteArrayList;
           public final class ClientBlackHoles{
@@ -556,8 +562,9 @@ jobs:
               public float radiusAt(float t){if(t<0||t>=TOTAL_TICKS)return 0;if(t<=GROW_TICKS){float p=t/(float)GROW_TICKS;float e=1-(1-p)*(1-p);return radius*e;}if(t<=SHRINK_START)return radius;float q=(t-SHRINK_START)/(float)(TOTAL_TICKS-SHRINK_START);float e=(1-q)*(1-q);return radius*e;}
             }
             private static final List<Hole> HOLES=new CopyOnWriteArrayList<>();
+            private static ClientLevel lastLevel;
             private ClientBlackHoles(){}
-            public static void add(double x,double y,double z,float radius,float flat,float nx,float ny,float nz){Minecraft mc=Minecraft.getInstance();if(mc.level!=null)HOLES.add(new Hole(x,y,z,radius,flat,nx,ny,nz,mc.level.getGameTime()));}
+            public static void add(double x,double y,double z,float radius,float flat,float nx,float ny,float nz){Minecraft mc=Minecraft.getInstance();if(mc.level!=null){if(mc.level!=lastLevel){HOLES.clear();lastLevel=mc.level;}HOLES.add(new Hole(x,y,z,radius,flat,nx,ny,nz,mc.level.getGameTime()));}}
             public static List<Hole> all(){return HOLES;}
             public static void cleanup(long now){HOLES.removeIf(h->now-h.startTick>=TOTAL_TICKS);}
           }
@@ -676,7 +683,8 @@ jobs:
           versionRange="[1.21.1,1.22)"
           ordering="NONE"
           side="BOTH"
-          EOFcat > src/main/resources/pack.mcmeta << 'EOF'
+          EOF
+          cat > src/main/resources/pack.mcmeta << 'EOF'
           {"pack":{"description":"puredevour resources","pack_format":34}}
           EOF
           cat > src/main/resources/assets/puredevour/lang/zh_cn.json << 'EOF'
