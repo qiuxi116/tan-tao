@@ -29,7 +29,7 @@ jobs:
           EOF
           cat > build.gradle << 'EOF'
           plugins{id 'java-library';id 'net.neoforged.moddev' version '2.0.78'}
-          version='1.1.20'
+          version='1.1.21'
           group='com.example.puredevour'
           base{archivesName='puredevour'}
           java.toolchain.languageVersion=JavaLanguageVersion.of(21)
@@ -42,7 +42,7 @@ jobs:
           @Mod(PureDevourMod.MODID)
           public class PureDevourMod{
             public static final String MODID="puredevour";
-            public static final String VERSION="1.1.20";
+            public static final String VERSION="1.1.21";
             public PureDevourMod(){System.out.println("[PureDevour] 模组已加载，版本 "+VERSION);}
           }
           EOF
@@ -383,7 +383,7 @@ jobs:
               PacketDistributor.sendToPlayersTrackingEntityAndSelf(p,new DevourNetwork.BlackHoleFx(pr.getX(),pr.getY(),pr.getZ(),0.8F,0.25F,0F,1F,0F));
               pr.discard();return true;
             }
-            public static void absorbDamage(Player p,String type,float amount,DamageSource src){
+            public static void absorbDamage(ServerPlayer p,String type,float amount,DamageSource src){
               if(p==null||amount<=0F)return;
               Vec3 n=new Vec3(0,1,0);Entity srcEnt=src.getDirectEntity()!=null?src.getDirectEntity():src.getEntity();
               if(srcEnt!=null){Vec3 diff=srcEnt.position().subtract(p.position());if(diff.lengthSqr()>0.0001D)n=diff.normalize();}else n=p.getLookAngle().scale(-1).normalize();
@@ -435,7 +435,7 @@ jobs:
               PacketDistributor.sendToPlayersTrackingEntityAndSelf(p,new DevourNetwork.BlackHoleFx(sx,sy,sz,0.5F,0.18F,(float)look.x,(float)look.y,(float)look.z));
               l.playSound(null,sx,sy,sz,SoundEvents.EVOKER_CAST_SPELL,SoundSource.PLAYERS,1F,1.2F);
               Vec3 st=p.getEyePosition(),end=st.add(look.scale(12D));AABB box=p.getBoundingBox().expandTowards(look.scale(12D)).inflate(1D);
-              EntityHitResult hit=ProjectileUtil.getEntityHitResult(p,st,end,box,e->e instanceof LivingEntity&&e!=p&&e.isAlive(),144D);
+              EntityHitResult hit=ProjectileUtil.getEntityHitResult(l,p,st,end,box,e->e instanceof LivingEntity&&e!=p&&e.isAlive(),144D);
               if(hit==null||!(hit.getEntity() instanceof LivingEntity target))return;
               for(int i=0;i<list.size();i++){
                 CompoundTag en=list.getCompound(i);String type=en.getString("Type");double amount=en.getDouble("Amount");
@@ -661,7 +661,7 @@ jobs:
           license="MIT"
           [[mods]]
           modId="puredevour"
-          version="1.1.20"
+          version="1.1.21"
           displayName="Pure Devour"
           description='''自动黑洞吞噬与伤害吸收释放。'''
           [[dependencies.puredevour]]
@@ -676,8 +676,7 @@ jobs:
           versionRange="[1.21.1,1.22)"
           ordering="NONE"
           side="BOTH"
-          EOF
-          cat> src/main/resources/pack.mcmeta << 'EOF'
+          EOFcat > src/main/resources/pack.mcmeta << 'EOF'
           {"pack":{"description":"puredevour resources","pack_format":34}}
           EOF
           cat > src/main/resources/assets/puredevour/lang/zh_cn.json << 'EOF'
