@@ -52,7 +52,7 @@ jobs:
               id 'java-library'
               id 'net.neoforged.moddev' version '2.0.78'
           }
-          version = '1.1.10'
+          version = '1.1.11'
           group = 'com.example.puredevour'
           base { archivesName = 'puredevour' }
           java.toolchain.languageVersion = JavaLanguageVersion.of(21)
@@ -75,7 +75,7 @@ jobs:
           @Mod(PureDevourMod.MODID)
           public class PureDevourMod {
               public static final String MODID = "puredevour";
-              public static final String VERSION = "1.1.10";
+              public static final String VERSION = "1.1.11";
               public PureDevourMod() {
                   System.out.println("[PureDevour] 模组已加载，版本 " + VERSION);
               }
@@ -166,6 +166,7 @@ jobs:
           import net.minecraft.core.Direction;
           import net.minecraft.nbt.CompoundTag;
           import net.minecraft.network.chat.Component;
+          import net.minecraft.resources.ResourceKey;
           import net.minecraft.server.MinecraftServer;
           import net.minecraft.server.level.ServerLevel;
           import net.minecraft.server.level.ServerPlayer;
@@ -180,6 +181,7 @@ jobs:
           import net.minecraft.world.entity.item.ItemEntity;
           import net.minecraft.world.entity.monster.Enemy;
           import net.minecraft.world.entity.player.Player;
+          import net.minecraft.world.level.Level;
           import net.minecraft.world.level.block.Blocks;
           import net.minecraft.world.level.block.state.BlockState;
           import net.minecraft.world.phys.Vec3;
@@ -202,10 +204,13 @@ jobs:
               public static final double RADIUS_MULTIPLIER = 1.55D;
               public static final int MAX_LEVEL = 20;
               private static final int MAX_DEVOUR_START_PER_TICK = 8;
-              private static final int MAX_ITEM_ABSORB_PER_TICK = 8;
+              private static final int MAX_ITEM_START_PER_TICK = 2;
 
               private static final List<ActiveDevour> ACTIVE = new ArrayList<>();
+              private static final List<ActiveItem> ACTIVE_ITEMS = new ArrayList<>();
+              private static final List<ActiveBlock> ACTIVE_BLOCKS = new ArrayList<>();
               private static final Set<UUID> CLAIMED = new HashSet<>();
+              private static final Set<Long> CLAIMED_BLOCKS = new HashSet<>();
 
               private static class ActiveDevour {
                   final UUID playerId;
@@ -220,6 +225,34 @@ jobs:
                       this.lockX = pos.x;
                       this.lockY = pos.y;
                       this.lockZ = pos.z;
+                  }
+              }
+
+              private static class ActiveItem {
+                  final UUID playerId;
+                  final UUID itemId;
+                  final double lockX;
+                  final double lockY;
+                  final double lockZ;
+                  int ticks;
+                  ActiveItem(UUID playerId, UUID itemId, Vec3 pos) {
+                      this.playerId = playerId;
+                      this.itemId = itemId;
+                      this.lockX = pos.x;
+                      this.lockY = pos.y;
+                      this.lockZ = pos.z;
+                  }
+              }
+
+              private static class ActiveBlock {
+                  final UUID playerId;
+                  final ResourceKey<Level> dim;
+                  final BlockPos pos;
+                  int ticks;
+                  ActiveBlock(UUID playerId, ResourceKey<Level> dim, BlockPos pos) {
+                      this.playerId = playerId;
+                      this.dim = dim;
+                      this.pos = pos;
                   }
               }
 
@@ -265,9 +298,7 @@ jobs:
                   if (e instanceof Mob mob && mob.getTarget() instanceof Player) return 0;
                   if (e instanceof NeutralMob) return 1;
                   return 2;
-              }
-
-              private static void startDevour(ServerPlayer player, LivingEntity target) {
+          }private static void startDevour(ServerPlayer player, LivingEntity target) {
                   double w = target.getBbWidth();
                   double h = target.getBbHeight();
                   float radius = (float) (0.5D * Math.sqrt(2.0D * w * w + h * h) * RADIUS_MULTIPLIER);
@@ -275,6 +306,36 @@ jobs:
                       new DevourNetwork.BlackHoleFx(target.getX(), target.getY() + h * 0.5D, target.getZ(), radius));
                   CLAIMED.add(target.getUUID());
                   ACTIVE.add(new ActiveDevour(player.getUUID(), target.getUUID(), target.position()));
+              }
+
+              private static boolean startItem(ServerPlayer player, ItemEntity item) {
+                  if (CLAIMED.contains(item.getUUID())) return false;
+                  CLAIMED.add(item.getUUID());
+                  PacketDistributor.sendToPlayersTrackingEntityAndSelf(player,
+                      new DevourNetwork.BlackHoleFx(item.getX(), item.getY() + 0.2D, item.getZ(), 0.6F));
+                  ACTIVE_ITEMS.add(new ActiveItem(player.getUUID(), item.getUUID(), item.position()));
+                  return true;
+              }
+
+              private static boolean startBlock(ServerPlayer player, ServerLevel level, BlockPos pos) {
+                  if (!level.isLoaded(pos)) return false;
+                  long key = pos.asLong();
+                  if (CLAIMED_BLOCKS.contains(key)) return false;
+
+                  BlockState state = level.getBlockState(pos);
+                  if (state.isAir()) return false;
+                  if (!state.getFluidState().isEmpty()) return false;
+                  if (state.hasBlockEntity()) return false;
+                  if (state.getDestroySpeed(level, pos) < 0.0F) return false;
+
+                  CLAIMED_BLOCKS.add(key);
+                  double cx = pos.getX() + 0.5D;
+                  double cy = pos.getY() + 0.5D;
+                  double cz = pos.getZ() + 0.5D;
+                  PacketDistributor.sendToPlayersTrackingEntityAndSelf(player,
+                      new DevourNetwork.BlackHoleFx(cx, cy, cz, 0.8F));
+                  ACTIVE_BLOCKS.add(new ActiveBlock(player.getUUID(), level.dimension(), pos));
+                  return true;
               }
 
               private static void lockTarget(LivingEntity target, ActiveDevour ad) {
@@ -297,7 +358,8 @@ jobs:
                           if (!d.contains("PD_Units") && d.contains("PD_Eaten")) {
                               d.putInt("PD_Units", d.getInt("PD_Eaten") * 100);
                           }
-                          int units = d.getInt("PD_Units");int eaten = units / 100;
+                          int units = d.getInt("PD_Units");
+                          int eaten = units / 100;
                           var attr = p.getAttribute(Attributes.MAX_HEALTH);
                           if (attr != null) {
                               double expected = 20.0D + (eaten / 10) * 2.0D;
@@ -309,6 +371,8 @@ jobs:
                   }
 
                   updateActiveDevours(server);
+                  updateActiveItems(server);
+                  updateActiveBlocks(server);
 
                   for (ServerPlayer p : server.getPlayerList().getPlayers()) {
                       if (p.getPersistentData().getBoolean("PD_AutoDevour")) {
@@ -345,37 +409,21 @@ jobs:
                   var items = level.getEntitiesOfClass(
                       ItemEntity.class,
                       player.getBoundingBox().inflate(range),
-                      item -> item.isAlive() && item.distanceToSqr(player) <= rangeSq
+                      item -> item.isAlive() && !CLAIMED.contains(item.getUUID()) && item.distanceToSqr(player) <= rangeSq
                   );
-                  int itemCount = 0;
+                  items.sort((a, b) -> Double.compare(a.distanceToSqr(player), b.distanceToSqr(player)));
+                  int startedItems = 0;
                   for (ItemEntity item : items) {
-                      if (itemCount >= MAX_ITEM_ABSORB_PER_TICK) break;
-                      item.discard();
-                      itemCount++;
-                  }
-                  if (itemCount > 0) {
-                      addUnits(player, itemCount);
+                      if (startedItems >= MAX_ITEM_START_PER_TICK) break;
+                      if (startItem(player, item)) startedItems++;
                   }
 
                   Direction dir = player.getDirection();
                   BlockPos front = player.blockPosition().relative(dir);
                   BlockPos frontUp = front.above();
-                  if (tryAbsorbBlock(level, front)) {
-                      addUnits(player, 10);
-                  } else if (tryAbsorbBlock(level, frontUp)) {
-                      addUnits(player, 10);
+                  if (!startBlock(player, level, front)) {
+                      startBlock(player, level, frontUp);
                   }
-              }
-
-              private static boolean tryAbsorbBlock(ServerLevel level, BlockPos pos) {
-                  if (!level.isLoaded(pos)) return false;
-                  BlockState state = level.getBlockState(pos);
-                  if (state.isAir()) return false;
-                  if (!state.getFluidState().isEmpty()) return false;
-                  if (state.hasBlockEntity()) return false;
-                  if (state.getDestroySpeed(level, pos) < 0.0F) return false;
-                  level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
-                  return true;
               }
 
               private static void updateActiveDevours(MinecraftServer server) {
@@ -406,12 +454,81 @@ jobs:
                       }
 
                       addUnits(player, 100);
-
                       target.stopRiding();
                       target.ejectPassengers();
                       target.discard();
-
                       CLAIMED.remove(ad.targetId);
+                      it.remove();
+                  }
+              }
+
+              private static void updateActiveItems(MinecraftServer server) {
+                  if (ACTIVE_ITEMS.isEmpty()) return;
+                  Iterator<ActiveItem> it = ACTIVE_ITEMS.iterator();
+                  while (it.hasNext()) {
+                      ActiveItem ai = it.next();
+                      ServerPlayer player = server.getPlayerList().getPlayer(ai.playerId);
+                      if (player == null || !player.isAlive()) {
+                          CLAIMED.remove(ai.itemId);
+                          it.remove();
+                          continue;
+                      }
+
+                      var ent = player.serverLevel().getEntity(ai.itemId);
+                      if (!(ent instanceof ItemEntity item) || !item.isAlive() || item.distanceTo(player) > 28.0D) {
+                          CLAIMED.remove(ai.itemId);
+                          it.remove();
+                          continue;
+                      }
+
+                      item.setPos(ai.lockX, ai.lockY, ai.lockZ);
+                      item.setDeltaMovement(Vec3.ZERO);
+                      ai.ticks++;
+
+                      if (ai.ticks < DEVOUR_TICK) {
+                          continue;
+                      }
+
+                      addUnits(player, 1);
+                      item.discard();
+                      CLAIMED.remove(ai.itemId);
+                      it.remove();
+                  }
+              }
+
+              private static void updateActiveBlocks(MinecraftServer server) {
+                  if (ACTIVE_BLOCKS.isEmpty()) return;
+                  Iterator<ActiveBlock> it = ACTIVE_BLOCKS.iterator();
+                  while (it.hasNext()) {
+                      ActiveBlock ab = it.next();
+                      ServerLevel level = server.getLevel(ab.dim);
+                      if (level == null) {
+                          CLAIMED_BLOCKS.remove(ab.pos.asLong());
+                          it.remove();
+                          continue;
+                      }
+
+                      ServerPlayer player = server.getPlayerList().getPlayer(ab.playerId);
+                      if (player == null || !player.isAlive()) {
+                          CLAIMED_BLOCKS.remove(ab.pos.asLong());
+                          it.remove();
+                          continue;
+                      }
+
+                      ab.ticks++;
+                      if (ab.ticks < DEVOUR_TICK) {
+                          continue;
+                      }
+
+                      if (level.isLoaded(ab.pos)) {
+                          BlockState state = level.getBlockState(ab.pos);
+                          if (!state.isAir() && state.getFluidState().isEmpty() && !state.hasBlockEntity() && state.getDestroySpeed(level, ab.pos) >= 0.0F) {
+                              level.setBlock(ab.pos, Blocks.AIR.defaultBlockState(), 2);
+                              addUnits(player, 10);
+                          }
+                      }
+
+                      CLAIMED_BLOCKS.remove(ab.pos.asLong());
                       it.remove();
                   }
               }
@@ -480,8 +597,7 @@ jobs:
                       this.y = y;
                       this.z = z;
                       this.radius = radius;
-                      this.startTick = startTick;
-                  }
+                      this.startTick = startTick;}
                   public float radiusAt(float t) {
                       if (t < 0.0F || t >= TOTAL_TICKS) return 0.0F;
                       if (t <= GROW_TICKS) {
@@ -533,8 +649,6 @@ jobs:
           @EventBusSubscriber(modid = PureDevourMod.MODID, value = Dist.CLIENT)
           public class BlackHoleRenderer {
               private static final ResourceLocation TEX = ResourceLocation.withDefaultNamespace("textures/block/black_concrete.png");
-              private static final int SEG_U = 24;
-              private static final int SEG_V = 12;
               private static final int FULL_BRIGHT = 0xF000F0;
 
               @SubscribeEvent
@@ -560,13 +674,16 @@ jobs:
                       float r = hole.radiusAt(t);
                       if (r <= 0.0F) continue;
 
+                      int segU = hole.radius < 1.0F ? 12 : 24;
+                      int segV = hole.radius < 1.0F ? 6 : 12;
+
                       pose.pushPose();
                       pose.translate(hole.x - cam.x, hole.y - cam.y, hole.z - cam.z);
 
-                      drawSphere(pose, buffers.getBuffer(solid), r, 1.0F, 1.0F, 1.0F, 1.0F);
+                      drawSphere(pose, buffers.getBuffer(solid), r, segU, segV, 1.0F, 1.0F, 1.0F, 1.0F);
                       buffers.endBatch(solid);
 
-                      drawSphere(pose, buffers.getBuffer(glint), r, 1.0F, 1.0F, 1.0F, 1.0F);
+                      drawSphere(pose, buffers.getBuffer(glint), r, segU, segV, 1.0F, 1.0F, 1.0F, 1.0F);
                       buffers.endBatch(glint);
 
                       pose.popPose();
@@ -574,16 +691,17 @@ jobs:
                   ClientBlackHoles.cleanup(gameTime);
               }
 
-              private static void drawSphere(PoseStack pose, VertexConsumer vc, float radius, float r, float g, float b, float a) {
+              private static void drawSphere(PoseStack pose, VertexConsumer vc, float radius, int segU, int segV,
+                                             float r, float g, float b, float a) {
                   PoseStack.Pose p = pose.last();
-                  for (int i = 0; i < SEG_V; i++) {
-                      float v0 = (float) i / SEG_V;
-                      float v1 = (float) (i + 1) / SEG_V;
+                  for (int i = 0; i < segV; i++) {
+                      float v0 = (float) i / segV;
+                      float v1 = (float) (i + 1) / segV;
                       float phi0 = (float) (Math.PI * (v0 - 0.5));
                       float phi1 = (float) (Math.PI * (v1 - 0.5));
-                      for (int j = 0; j < SEG_U; j++) {
-                          float u0 = (float) j / SEG_U;
-                          float u1 = (float) (j + 1) / SEG_U;
+                      for (int j = 0; j < segU; j++) {
+                          float u0 = (float) j / segU;
+                          float u1 = (float) (j + 1) / segU;
                           float th0 = (float) (Math.PI * 2.0 * u0);
                           float th1 = (float) (Math.PI * 2.0 * u1);
                           vertex(vc, p, radius, phi0, th0, u0, v0, r, g, b, a);
@@ -596,7 +714,8 @@ jobs:
 
               private static void vertex(VertexConsumer vc, PoseStack.Pose p, float radius, float phi, float theta,
                                          float u, float v, float r, float g, float b, float a) {
-                  float nx = (float) (Math.cos(phi) * Math.cos(theta));float ny = (float) Math.sin(phi);
+                  float nx = (float) (Math.cos(phi) * Math.cos(theta));
+                  float ny = (float) Math.sin(phi);
                   float nz = (float) (Math.cos(phi) * Math.sin(theta));
                   vc.addVertex(p, nx * radius, ny * radius, nz * radius)
                       .setColor(r, g, b, a)
@@ -662,9 +781,9 @@ jobs:
           license="MIT"
           [[mods]]
           modId="puredevour"
-          version="1.1.10"
+          version="1.1.11"
           displayName="Pure Devour"
-          description='''自动黑洞吞噬开关：E键切换，开启后优先吞噬敌对，其次中立，最后友善；10格内自动锁定并吞噬生物与掉落物，宠物不吞；可吞Boss；每100掉落物或10方块=1生物；每10等效生物+1颗心无上限；每等效生物回复1点饱食度/饱和度/生命值；只吞正前方1格脚部及上方方块。'''
+          description='''自动黑洞吞噬开关：E键切换，开启后优先吞噬敌对，其次中立，最后友善；10格内自动锁定并吞噬生物、掉落物与正前方方块，均带有黑洞特效；宠物不吞；可吞Boss；每100掉落物或10方块=1生物；每10等效生物+1颗心无上限；每等效生物回复1点饱食度/饱和度/生命值。'''
           [[dependencies.puredevour]]
           modId="neoforge"
           type="required"
